@@ -43,6 +43,8 @@ If a soft constraint was relaxed, word the overview honestly (e.g. note that the
 const labelFor: Record<string, string> = {
   dropped_vibe: "the vibe filter was dropped",
   widened_region: "the region was widened to anywhere",
+  exceeded_time:
+    "the trip is longer than the time band — the pilot named both ends, so the route wins. Say so plainly, and quote the block time",
 };
 
 /**
@@ -154,10 +156,25 @@ export function buildPrompt(input: BuildPromptInput): {
   const legPhrase =
     brief.legCount === 1 ? "single-leg" : `${brief.legCount}-leg`;
 
+  // The pilot pinned an endpoint: every candidate already honours it, so this
+  // can't change the pick — it's here so the prose reads as a trip *out of* (or
+  // *into*) that field rather than a route that happens to touch it.
+  const from = brief.origin?.toUpperCase();
+  const to = brief.destination?.toUpperCase();
+  const pinnedLine =
+    from && to
+      ? `The pilot named both ends: ${from} → ${to}. That is the trip — write it as the route they asked for, not as one option among many.`
+      : from
+        ? `Departure is fixed by the pilot at ${from} — every trip below starts there. Write the overview as a departure from that field.`
+        : to
+          ? `Arrival is fixed by the pilot at ${to} — every trip below ends there. Write the overview as a trip *to* that field.`
+          : "";
+
   const user = [
     `Brief: a ${legPhrase} ${brief.timeBand} ${brief.aircraft.replace("_", " ")} trip in ` +
       `${brief.region.replace("_", " ")}, ${rules} rules, vibe: ${brief.vibe}` +
       `${VIBE_GLOSS[brief.vibe] ? ` (${VIBE_GLOSS[brief.vibe]})` : ""}.`,
+    pinnedLine,
     `Aircraft profile: ${aircraft.simbrief_type}, cruise ${aircraft.cruise_tas} kt, ` +
       `ceiling ${aircraft.ceiling_ft} ft, min runway ${aircraft.min_rwy_ft} ft` +
       `${aircraft.paved_rwy_only ? " paved" : ""}.`,

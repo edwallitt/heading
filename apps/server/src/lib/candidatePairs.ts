@@ -1,5 +1,5 @@
 import type { AirportIndex } from "../data/airportIndex.js";
-import type { Airport, Brief, CandidatePair } from "../types.js";
+import { TIME_BAND_MINUTES, type Airport, type Brief, type CandidatePair } from "../types.js";
 import { estBlockMin } from "./blockTime.js";
 import { boundingBox, greatCircleNm } from "./geo.js";
 import { resolveBrief, type ResolvedConstraints } from "./resolveBrief.js";
@@ -27,8 +27,14 @@ const DEFAULTS: CandidatePairOptions = {
   excludeRecent: [],
 };
 
-/** Labels for the relaxation report, applied in fixed order (§3/§4). */
-export type RelaxationStep = "dropped_vibe" | "widened_region";
+/**
+ * Labels for the relaxation report, applied in fixed order (§3/§4).
+ *
+ * "exceeded_time" is not a ladder step — it can't be *chosen*. It marks the one
+ * case where the trip is longer than the time dial asked for: both endpoints
+ * pinned, where the route is the answer and the budget simply doesn't apply.
+ */
+export type RelaxationStep = "dropped_vibe" | "widened_region" | "exceeded_time";
 
 export interface CandidatePairResult {
   pairs: CandidatePair[];
@@ -56,6 +62,17 @@ export function candidatePairs(
   const opts = { ...DEFAULTS, ...options };
   const base = resolveBrief(brief);
 
+  // Both ends pinned: there is nothing to search for.
+  const pinned = pinnedRoute(brief, base, index);
+  if (pinned) return pinned;
+
+  // Arrival pinned, departure free: solve the mirror image and flip the result.
+  if (base.destinationIdent) {
+    const mirrored = mirrorBrief(brief, base.destinationIdent);
+    const result = candidatePairs(mirrored, index, options);
+    return { pairs: result.pairs.map(flipPair), relaxed: result.relaxed };
+  }
+
   // Empty distance band (budget ≤ overhead): nothing is reachable and nothing
   // is relaxable — report no relaxation rather than a spurious "widened_region".
   if (!base.distanceBand) return { pairs: [], relaxed: [] };
@@ -69,6 +86,98 @@ export function candidatePairs(
   }
 
   return { pairs: lastPairs.slice(0, opts.limit), relaxed: lastRelaxed };
+}
+
+/**
+ * The single-leg trip between two pinned endpoints, or null if the brief hasn't
+ * pinned both. A non-null result is final: when the pilot names both ends there
+ * is no search to run and no second-best to offer, so a route that fails a hard
+ * check returns an empty pool rather than falling through to some other flight
+ * (generateFlight turns that into a named refusal).
+ *
+ * The distance band is deliberately NOT applied. The time dial exists to *find*
+ * a trip; once both ends are named the route is the answer, and a longer block
+ * time is reported (`exceeded_time`) rather than used as grounds for refusal.
+ * Only the aircraft's range can refuse — that one is physics, not preference.
+ */
+function pinnedRoute(
+  brief: Brief,
+  c: ResolvedConstraints,
+  index: AirportIndex,
+): CandidatePairResult | null {
+  if (!c.originIdent || !c.destinationIdent) return null;
+  const empty: CandidatePairResult = { pairs: [], relaxed: [] };
+
+  const origin = index.byIdent(c.originIdent);
+  const destination = index.byIdent(c.destinationIdent);
+  if (!origin || !destination || origin.ident === destination.ident) return empty;
+  if (!passesAirportFilter(origin, c) || !passesAirportFilter(destination, c)) {
+    return empty;
+  }
+
+  const distanceNm = greatCircleNm(origin, destination);
+  if (distanceNm > c.aircraft.range_nm) return empty;
+
+  const blockMin = estBlockMin(distanceNm, c.aircraft);
+  return {
+    pairs: [
+      {
+        origin,
+        destination,
+        distanceNm,
+        estBlockMin: blockMin,
+        vibeScore: vibeScore(c.vibeTags, origin, destination),
+      },
+    ],
+    relaxed: blockMin > TIME_BAND_MINUTES[brief.timeBand] ? ["exceeded_time"] : [],
+  };
+}
+
+/**
+ * Recast an arrival-pinned brief as a departure-pinned one.
+ *
+ * Every constraint in the pipeline is symmetric — great-circle distance, the
+ * runway filter, the vibe score — so "fly *to* LOWI" is the same search as "fly
+ * *out of* LOWI" with the answer read backwards. Mirroring keeps one code path
+ * instead of two, and it lands the region and vibe filters on the free endpoint,
+ * which is what those dials should mean once the other end is named.
+ */
+function mirrorBrief(brief: Brief, destinationIdent: string): Brief {
+  return { ...brief, origin: destinationIdent, destination: undefined };
+}
+
+/** Fly a pair the other way. Distance, block time and vibe score are symmetric. */
+function flipPair(pair: CandidatePair): CandidatePair {
+  return { ...pair, origin: pair.destination, destination: pair.origin };
+}
+
+/** Wrap a single pair as a one-leg chain. */
+function asChain(pair: CandidatePair): CandidateChain {
+  return {
+    airports: [pair.origin, pair.destination],
+    legs: [
+      {
+        origin: pair.origin,
+        destination: pair.destination,
+        distanceNm: pair.distanceNm,
+      },
+    ],
+    totalDistanceNm: pair.distanceNm,
+    vibeScore: pair.vibeScore,
+  };
+}
+
+/** Fly a chain the other way, rebuilding its legs in the new order. */
+function reverseChain(chain: CandidateChain): CandidateChain {
+  const airports = [...chain.airports].reverse();
+  const legs: ChainLeg[] = airports.slice(0, -1).map((origin, i) => {
+    const destination = airports[i + 1]!;
+    return { origin, destination, distanceNm: greatCircleNm(origin, destination) };
+  });
+  // Legs must be rebuilt, not just reversed: enrich derives each leg's VFR
+  // cruise altitude from its track, and the hemispheric rule is direction-
+  // dependent — stale legs would put westbound levels on eastbound hops.
+  return { ...chain, airports, legs };
 }
 
 /**
@@ -132,6 +241,25 @@ export function candidateChains(
 ): CandidateChainResult {
   const opts = { ...DEFAULTS, ...options };
   const base = resolveBrief(brief);
+
+  // Both ends pinned on a single hop: that route, wrapped as a two-stop chain.
+  // With more legs the search is real again — the intermediate stops still have
+  // to be found — so only the single-leg case short-circuits.
+  if (base.originIdent && base.destinationIdent && base.legCount === 1) {
+    const { pairs, relaxed } = pinnedRoute(brief, base, index) ?? {
+      pairs: [],
+      relaxed: [],
+    };
+    return { chains: pairs.map(asChain), relaxed };
+  }
+
+  // Arrival pinned, departure free: solve the mirror image and fly it backwards.
+  if (!base.originIdent && base.destinationIdent) {
+    const mirrored = mirrorBrief(brief, base.destinationIdent);
+    const result = candidateChains(mirrored, index, options);
+    return { chains: result.chains.map(reverseChain), relaxed: result.relaxed };
+  }
+
   if (!base.distanceBand) return { chains: [], relaxed: [] };
 
   let lastChains: CandidateChain[] = [];
@@ -154,9 +282,13 @@ function buildChains(
 ): CandidateChain[] {
   const recent = new Set(opts.excludeRecent);
   const seeds = runPipeline(c, index, opts); // ranked, deduped leg-1 pairs
+  // Both ends pinned on a multi-leg trip: the last hop is not a choice. Seeds
+  // that can't reach it dead-end and the next one is tried, exactly as a seed
+  // that runs out of onward airports does today.
+  const finalStop = c.destinationIdent ? index.byIdent(c.destinationIdent) : undefined;
   const chains: CandidateChain[] = [];
   for (const seed of seeds) {
-    const chain = extendChain(seed, c, index, legCount, recent);
+    const chain = extendChain(seed, c, index, legCount, recent, finalStop);
     if (chain) chains.push(chain);
     if (chains.length >= opts.limit) break;
   }
@@ -189,6 +321,7 @@ function extendChain(
   index: AirportIndex,
   legCount: number,
   recent: ReadonlySet<string>,
+  finalStop?: Airport,
 ): CandidateChain | null {
   const airports: Airport[] = [seed.origin, seed.destination];
   const legs: ChainLeg[] = [
@@ -198,9 +331,13 @@ function extendChain(
 
   while (airports.length < legCount + 1) {
     const from = airports[airports.length - 1]!;
-    const next = rankedDestinations(from, c, index, recent).find(
-      (d) => !used.has(d.destination.ident),
-    );
+    // The last hop of a both-ends-pinned trip must land on the pinned field.
+    const forced = finalStop && airports.length === legCount ? finalStop : undefined;
+    const next = forced
+      ? forcedHop(from, forced, c, used)
+      : rankedDestinations(from, c, index, recent).find(
+          (d) => !used.has(d.destination.ident),
+        );
     if (!next) return null; // this seed can't reach the requested length
     used.add(next.destination.ident);
     airports.push(next.destination);
@@ -216,6 +353,25 @@ function extendChain(
       0,
     ),
   };
+}
+
+/**
+ * The one hop onto a required final stop, or null if it isn't flyable from here
+ * — unreachable in the band, already visited, or beyond the aircraft. Deliberately
+ * skips the vibe filter: the pinned field is the pilot's choice, not a match.
+ */
+function forcedHop(
+  from: Airport,
+  destination: Airport,
+  c: ResolvedConstraints,
+  used: ReadonlySet<string>,
+): { destination: Airport; distanceNm: number; vibeScore: number } | null {
+  const band = c.distanceBand;
+  if (!band || used.has(destination.ident)) return null;
+  if (!passesAirportFilter(destination, c)) return null;
+  const distanceNm = greatCircleNm(from, destination);
+  if (distanceNm < band.minNm || distanceNm > band.maxNm) return null;
+  return { destination, distanceNm, vibeScore: vibeScore(c.vibeTags, from, destination) };
 }
 
 /** Reachable, constraint-passing destinations from a fixed origin, ranked. */
@@ -270,6 +426,30 @@ function passesAirportFilter(a: Airport, c: ResolvedConstraints): boolean {
   return true;
 }
 
+/**
+ * The origins this pass may depart from.
+ *
+ * With a fixed departure the pool is exactly that airport — and the region
+ * filter is deliberately bypassed for it. The pilot named the field; refusing
+ * it because the region dial says "Europe" would silently return nothing
+ * instead of flying them somewhere. Region still applies to destinations, so a
+ * fixed origin turns that dial into a "fly me *to* here" filter. The runway /
+ * instrument-procedure filter is NOT bypassed: an airliner still can't depart a
+ * gravel strip (generateFlight pre-checks this to explain it properly).
+ */
+function originCandidates(
+  c: ResolvedConstraints,
+  index: AirportIndex,
+  sampleSize: number,
+): Airport[] {
+  if (c.originIdent) {
+    const fixed = index.byIdent(c.originIdent);
+    return fixed && passesAirportFilter(fixed, c) ? [fixed] : [];
+  }
+  const pool = index.inRegion(c.region).filter((a) => passesAirportFilter(a, c));
+  return sample(pool, sampleSize);
+}
+
 /** One pass of the hard-filter + distance-band + soft-rank pipeline. */
 function runPipeline(
   c: ResolvedConstraints,
@@ -279,10 +459,7 @@ function runPipeline(
   const band = c.distanceBand;
   if (!band) return []; // empty band (budget ≤ overhead) → no candidates
 
-  const originPool = index
-    .inRegion(c.region)
-    .filter((a) => passesAirportFilter(a, c));
-  const origins = sample(originPool, opts.originSample);
+  const origins = originCandidates(c, index, opts.originSample);
 
   const recent = new Set(opts.excludeRecent);
   const pairs: CandidatePair[] = [];

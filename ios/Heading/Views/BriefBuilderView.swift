@@ -27,6 +27,17 @@ struct BriefBuilderView: View {
 
                     Divider().overlay(Theme.panelStroke)
 
+                    AirportPickerRow(
+                        title: "Departure",
+                        hint: endpointHints.departure,
+                        selection: $model.draft.origin
+                    )
+                    AirportPickerRow(
+                        title: "Arrival",
+                        hint: endpointHints.arrival,
+                        selection: $model.draft.destination
+                    )
+
                     regionDial(options)
                     rulesDial(options)
                     vibeDial(options)
@@ -181,6 +192,26 @@ struct BriefBuilderView: View {
     }
 
     // MARK: Helpers
+
+    /// What the region and vibe dials narrow, given which ends are pinned.
+    /// Pinning one end turns them onto the other; pinning both leaves them
+    /// nothing to do (mirrors the web builder's copy).
+    private var endpointHints: (departure: String, arrival: String) {
+        switch (model.draft.origin, model.draft.destination) {
+        case (.some, .some):
+            return ("Both ends pinned — Heading flies this exact route.",
+                    "Region and vibe no longer apply; only the aircraft's range can refuse it.")
+        case (.some, .none):
+            return ("Region and vibe now narrow where you fly to.",
+                    "Optional — leave it and the dispatcher picks the arrival.")
+        case (.none, .some):
+            return ("Optional — leave it and the dispatcher picks the departure.",
+                    "Region and vibe now narrow where you fly from.")
+        case (.none, .none):
+            return ("Optional — leave it and the dispatcher picks the departure too.",
+                    "Optional — pin either end, or neither.")
+        }
+    }
 
     private func legLabel(_ n: Int) -> String {
         switch n {

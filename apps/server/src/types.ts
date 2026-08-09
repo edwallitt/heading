@@ -166,6 +166,22 @@ export interface Brief {
   vibe: VibeTag | "any";
   aircraft: AircraftCategory;
   legCount: LegCount;
+  /**
+   * Fixed departure airport (ICAO ident), or undefined to let the dispatcher
+   * pick the origin too. Unlike the region/vibe dials this is never relaxed —
+   * an explicit "start me here" is a hard constraint. With an origin set the
+   * region dial narrows the *destinations* only, so choosing a departure
+   * outside the selected region still dispatches.
+   */
+  origin?: string | undefined;
+  /**
+   * Fixed arrival airport (ICAO ident) — the mirror of `origin`, and equally
+   * hard. With only this set, the region and vibe dials narrow where you fly
+   * *from*. With BOTH set the search collapses: a single-leg trip is exactly
+   * that route, flown even if it overruns the time band (reported honestly as
+   * `exceeded_time`), and only the aircraft's range can refuse it.
+   */
+  destination?: string | undefined;
 }
 
 /** A geographic bounding box (degrees). `lonWraps` flags antimeridian crossing. */

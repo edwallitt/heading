@@ -16,6 +16,11 @@ App Store.
 - **Six-dial brief builder** with live progressive narrowing — time and aircraft
   mutually grey each other out, and both gate the leg count, driven by the
   server's viability matrices (never hardcoded). Tap a greyed pill to see why.
+- **Optional departure and arrival** — searchable ICAO pickers over the server's
+  baked airport set (`flight.searchAirports`), so the dial can't offer a field
+  the engine doesn't know. Pin one end and the region/vibe dials narrow the
+  other; pin both and it flies that exact route, reporting an overrun of the
+  time band rather than refusing it.
 - **Generate**, **Surprise me** (a random but always-viable brief), and
   **Generate again** with server-side anti-repeat (`excludeRecent`).
 - **Result card** — route header, a **native MapKit** route map (dashed magenta
@@ -77,6 +82,7 @@ Heading/
   Theme.swift               "glass cockpit at dusk" design tokens + backdrop
   Models/
     Dials.swift             the six dial enums (raw values = server wire contract)
+    Airport.swift           one search result row (departure / arrival pickers)
     Flight.swift            Flight / FlightLeg / Waypoint / weather / golden hour
     FlightOptions.swift     dial metadata + viability/maxLegs narrowing helpers
   Networking/
@@ -88,6 +94,7 @@ Heading/
     ContentView.swift       root: connection states, dispatch overlay, navigation
     BriefBuilderView.swift  the six dials + generate / surprise
     SegmentedDial.swift     wrapping pill dial + FlowLayout
+    AirportPickerView.swift endpoint row + searchable ICAO sheet
     DispatchingView.swift   animated compass loading state
     ResultView.swift        the flight card + exports
     FlightMapView.swift     native MapKit route map

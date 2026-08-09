@@ -65,6 +65,13 @@ export async function generateFlight(
 ): Promise<GenerateFlightResult> {
   const constraints = resolveBrief(brief);
   const index = deps.index ?? (await import("../data/index.js")).airportIndex;
+
+  // Pinned endpoints are hard constraints, so check them up front — the pipeline
+  // would just return an empty pool, and "nothing matched" is a poor answer to
+  // "I asked to start at EGLL". Never calls the model.
+  const pinnedProblem = checkPinnedEndpoints(index, constraints);
+  if (pinnedProblem) return { status: "no_flight", reason: pinnedProblem };
+
   const { chains, relaxed } = candidateChains(brief, index, {
     excludeRecent: deps.excludeRecent ?? [],
   });
@@ -72,11 +79,13 @@ export async function generateFlight(
   if (chains.length === 0) {
     // Should be rare (e.g. impossible budget, or a leg count too high to chain).
     // Never call the model.
-    const reason =
-      constraints.distanceBand === null
-        ? `Time budget is too small for ${brief.legCount} ${brief.legCount === 1 ? "leg" : "legs"} — the aircraft's overhead consumes it.`
-        : "No candidate trips matched the brief, even after relaxation.";
-    return { status: "no_flight", reason };
+    return {
+      status: "no_flight",
+      reason:
+        constraints.distanceBand === null
+          ? `Time budget is too small for ${brief.legCount} ${brief.legCount === 1 ? "leg" : "legs"} — the aircraft's overhead consumes it.`
+          : unreachableReason(constraints, brief.legCount),
+    };
   }
 
   const weather = await stationWeather(deps.weather, chains);
@@ -121,6 +130,101 @@ export async function generateFlight(
       navaids,
     ),
   };
+}
+
+/**
+ * Why an otherwise-legal brief found nothing, worded around whichever ends were
+ * pinned. A both-ends brief only lands here on a multi-leg trip: the single-leg
+ * route is dispatched outright, so the missing piece is always an intermediate.
+ */
+function unreachableReason(
+  c: ReturnType<typeof resolveBrief>,
+  legCount: number,
+): string {
+  const { originIdent: from, destinationIdent: to } = c;
+  if (from && to) {
+    return `No ${legCount}-leg route from ${from} to ${to} fits — there's no stop along the way inside the per-leg range. Try a single hop, or more time.`;
+  }
+  if (from) {
+    return `Nothing is reachable from ${from} on this brief — try more time, a different aircraft, or fewer legs.`;
+  }
+  if (to) {
+    return `Nothing is within reach of ${to} on this brief — try more time, a different aircraft, or fewer legs.`;
+  }
+  return "No candidate trips matched the brief, even after relaxation.";
+}
+
+/** Plain-English aircraft category names (article included), for refusals. */
+const CATEGORY_PHRASE: Record<Brief["aircraft"], string> = {
+  small_prop: "a small prop",
+  turboprop: "a turboprop",
+  regional_jet: "a regional jet",
+  airliner: "an airliner",
+};
+
+const ft = (n: number): string => `${n.toLocaleString("en-US")} ft`;
+
+/**
+ * Why the brief's pinned endpoints can't be flown, or null if they can. Covers
+ * each end on its own, then the two together (same field, out of range).
+ */
+function checkPinnedEndpoints(
+  index: AirportIndex,
+  c: ReturnType<typeof resolveBrief>,
+): string | null {
+  const { originIdent, destinationIdent } = c;
+  const problem =
+    (originIdent && checkFixedEndpoint(originIdent, "departure", index, c)) ||
+    (destinationIdent && checkFixedEndpoint(destinationIdent, "arrival", index, c));
+  if (problem) return problem;
+  if (!originIdent || !destinationIdent) return null;
+
+  if (originIdent === destinationIdent) {
+    return `${originIdent} is both the departure and the arrival — pick two different fields.`;
+  }
+
+  // Both ends pinned: the time dial no longer gates the route (a longer trip is
+  // reported, not refused), but the aircraft's range still does.
+  const origin = index.byIdent(originIdent)!;
+  const destination = index.byIdent(destinationIdent)!;
+  const distanceNm = Math.round(greatCircleNm(origin, destination));
+  if (distanceNm > c.aircraft.range_nm) {
+    return `${originIdent} → ${destinationIdent} is ${distanceNm.toLocaleString("en-US")} NM — beyond ${CATEGORY_PHRASE[c.aircraft.category]}'s ${c.aircraft.range_nm.toLocaleString("en-US")} NM range.`;
+  }
+  return null;
+}
+
+/**
+ * Why one pinned endpoint can't be used, or null if it can. Only the hard
+ * airport-level constraints are checked here (existence, runway, instrument
+ * procedures) — the same ones `passesAirportFilter` applies in the pipeline,
+ * restated so the pilot gets the actual number rather than an empty result.
+ */
+function checkFixedEndpoint(
+  ident: string,
+  role: "departure" | "arrival",
+  index: AirportIndex,
+  c: ReturnType<typeof resolveBrief>,
+): string | null {
+  const airport = index.byIdent(ident);
+  if (!airport) {
+    return `${ident} isn't in the airport database — pick ${role === "departure" ? "a departure" : "an arrival"} from the list.`;
+  }
+
+  const aircraft = CATEGORY_PHRASE[c.aircraft.category];
+  const where = `${airport.name} (${airport.ident})`;
+  const rwyFt = c.pavedRwyOnly ? airport.longest_paved_rwy_ft : airport.longest_rwy_ft;
+  if (rwyFt < c.minRunwayFt) {
+    return c.pavedRwyOnly && airport.longest_paved_rwy_ft === 0
+      ? `${where} has no paved runway — ${aircraft} needs ${ft(c.minRunwayFt)} of pavement.`
+      : `The longest ${c.pavedRwyOnly ? "paved " : ""}runway at ${where} is ${ft(rwyFt)} — ${aircraft} needs ${ft(c.minRunwayFt)}.`;
+  }
+
+  if (c.ifrCapableOnly && !airport.ifr_capable) {
+    return `${where} has no published instrument procedures — ${aircraft} needs an airport with approaches, SIDs and STARs.`;
+  }
+
+  return null;
 }
 
 /**

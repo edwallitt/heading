@@ -33,4 +33,16 @@ export const briefSchema = z.object({
   // without widening the client-facing input type to `unknown` (which `.catch`
   // would). Out-of-range values are rejected — our own client never sends them.
   legCount: z.union([z.literal(1), z.literal(2), z.literal(3)]).default(1),
+  // Optional fixed endpoints. Shape-only validation here (four letters);
+  // whether the ident actually exists — and whether the aircraft can use it —
+  // is answered by the generator against the baked set, so the client gets a
+  // specific reason rather than a generic input error.
+  origin: z
+    .string()
+    .regex(/^[A-Za-z]{4}$/, "Origin must be a four-letter ICAO ident.")
+    .optional(),
+  destination: z
+    .string()
+    .regex(/^[A-Za-z]{4}$/, "Destination must be a four-letter ICAO ident.")
+    .optional(),
 }) satisfies z.ZodType<Brief, z.ZodTypeDef, unknown>;

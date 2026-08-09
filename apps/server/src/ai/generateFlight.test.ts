@@ -457,3 +457,173 @@ describe("generateFlight — multi-leg", () => {
     expect(south.waypoints[0]!.kind).toBe("user");
   });
 });
+
+describe("generateFlight — fixed departure airport", () => {
+  it("departs from the requested origin and tells the model it is fixed", async () => {
+    const m = mockClient([ok(0)]);
+    const res = await generateFlight(brief({ origin: "EU1" }), {
+      index,
+      client: m.client,
+    });
+
+    expect(res.status).toBe("ok");
+    if (res.status !== "ok") return;
+    expect(res.flight.legs[0]!.from_icao).toBe("EU1");
+    expect(m.inputs[0]!.user).toContain("Departure is fixed by the pilot at EU1");
+  });
+
+  it("refuses an unknown ident with a named reason, without calling the model", async () => {
+    const m = mockClient([ok(0)]);
+    const res = await generateFlight(brief({ origin: "ZZZZ" }), {
+      index,
+      client: m.client,
+    });
+
+    expect(res.status).toBe("no_flight");
+    if (res.status !== "no_flight") return;
+    expect(res.reason).toContain("ZZZZ");
+    expect(m.calls()).toBe(0);
+  });
+
+  it("explains a runway that's too short for the chosen aircraft", async () => {
+    const m = mockClient([ok(0)]);
+    // EU1 is a 5,000 ft field; an airliner needs 7,000 ft of pavement.
+    const res = await generateFlight(
+      brief({ origin: "EU1", aircraft: "airliner", timeBand: "3-5hr", rules: "IFR" }),
+      { index, client: m.client },
+    );
+
+    expect(res.status).toBe("no_flight");
+    if (res.status !== "no_flight") return;
+    expect(res.reason).toContain("EU1");
+    expect(res.reason).toContain("5,000 ft");
+    expect(res.reason).toContain("7,000 ft");
+    expect(m.calls()).toBe(0);
+  });
+
+  it("reports an origin nothing is reachable from, rather than a bare no-match", async () => {
+    // A lone airport: it passes every filter, but has nowhere to fly to.
+    const solo = buildAirportIndex(line("XX", "europe", 1));
+    const m = mockClient([ok(0)]);
+    const res = await generateFlight(brief({ origin: "XX0", vibe: "any" }), {
+      index: solo,
+      client: m.client,
+    });
+
+    expect(res.status).toBe("no_flight");
+    if (res.status !== "no_flight") return;
+    expect(res.reason).toContain("XX0");
+    expect(m.calls()).toBe(0);
+  });
+});
+
+describe("generateFlight — fixed arrival + pinned routes", () => {
+  it("arrives at the requested airport and tells the model it is fixed", async () => {
+    const m = mockClient([ok(0)]);
+    const res = await generateFlight(brief({ destination: "EU1", vibe: "any" }), {
+      index,
+      client: m.client,
+    });
+
+    expect(res.status).toBe("ok");
+    if (res.status !== "ok") return;
+    const legs = res.flight.legs;
+    expect(legs[legs.length - 1]!.to_icao).toBe("EU1");
+    expect(m.inputs[0]!.user).toContain("Arrival is fixed by the pilot at EU1");
+  });
+
+  it("flies exactly the route when both ends are pinned", async () => {
+    const m = mockClient([ok(0)]);
+    const res = await generateFlight(
+      brief({ origin: "EU0", destination: "EU3", vibe: "any" }),
+      { index, client: m.client },
+    );
+
+    expect(res.status).toBe("ok");
+    if (res.status !== "ok") return;
+    expect(res.flight.legs).toHaveLength(1);
+    expect(res.flight.legs[0]!.from_icao).toBe("EU0");
+    expect(res.flight.legs[0]!.to_icao).toBe("EU3");
+    expect(m.inputs[0]!.user).toContain("The pilot named both ends: EU0 → EU3");
+  });
+
+  it("flies a pinned route that overruns the time band, and reports it", async () => {
+    const m = mockClient([ok(0)]);
+    // EU0→EU3 is ~300 NM: a 92-min block against a 45-min brief.
+    const res = await generateFlight(
+      brief({ origin: "EU0", destination: "EU3", vibe: "any" }),
+      { index, client: m.client },
+    );
+
+    expect(res.status).toBe("ok");
+    if (res.status !== "ok") return;
+    expect(res.flight.relaxed).toContain("exceeded_time");
+    expect(res.flight.est_block_min).toBeGreaterThan(45);
+  });
+
+  it("flies a pinned route even when the budget alone reaches nothing", async () => {
+    const m = mockClient([ok(0)]);
+    // A 20-min turboprop brief is all overhead, so the distance band is empty
+    // and the normal pipeline reaches nothing. With both ends named there is
+    // still exactly one answer, and it is not "no flight".
+    const res = await generateFlight(
+      brief({
+        origin: "EU0",
+        destination: "EU3",
+        timeBand: "20min",
+        vibe: "any",
+      }),
+      { index, client: m.client },
+    );
+
+    expect(res.status).toBe("ok");
+    if (res.status !== "ok") return;
+    expect(res.flight.legs[0]!.from_icao).toBe("EU0");
+    expect(res.flight.legs[0]!.to_icao).toBe("EU3");
+  });
+
+  it("refuses a route beyond the aircraft's range, naming the numbers", async () => {
+    const m = mockClient([ok(0)]);
+    // Two fields ~2,000 NM apart; a small prop ranges 600 NM.
+    const spread = buildAirportIndex([
+      ...line("XX", "europe", 1),
+      { ...line("YY", "europe", 1)[0]!, ident: "YY0", lat: 83.33 },
+    ]);
+    const res = await generateFlight(
+      brief({ origin: "XX0", destination: "YY0", aircraft: "small_prop", vibe: "any" }),
+      { index: spread, client: m.client },
+    );
+
+    expect(res.status).toBe("no_flight");
+    if (res.status !== "no_flight") return;
+    expect(res.reason).toContain("600 NM range");
+    expect(m.calls()).toBe(0);
+  });
+
+  it("refuses the same field at both ends", async () => {
+    const m = mockClient([ok(0)]);
+    const res = await generateFlight(
+      brief({ origin: "EU1", destination: "EU1", vibe: "any" }),
+      { index, client: m.client },
+    );
+
+    expect(res.status).toBe("no_flight");
+    if (res.status !== "no_flight") return;
+    expect(res.reason).toContain("EU1");
+    expect(m.calls()).toBe(0);
+  });
+
+  it("names the arrival when nothing can reach it", async () => {
+    const solo = buildAirportIndex(line("ZZ", "europe", 1));
+    const m = mockClient([ok(0)]);
+    const res = await generateFlight(brief({ destination: "ZZ0", vibe: "any" }), {
+      index: solo,
+      client: m.client,
+    });
+
+    expect(res.status).toBe("no_flight");
+    if (res.status !== "no_flight") return;
+    expect(res.reason).toContain("ZZ0");
+    expect(m.calls()).toBe(0);
+  });
+});

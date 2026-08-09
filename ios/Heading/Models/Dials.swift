@@ -143,6 +143,12 @@ struct Brief: Codable, Hashable {
     var aircraft: Aircraft
     var legCount: Int // 1, 2, or 3
     var excludeRecent: [String]?
+    /// Pinned departure/arrival ICAO idents. Both optional and both omitted from
+    /// the JSON when nil (synthesized `Codable` drops nil optionals) — the server
+    /// declares them `.optional()`, not `.nullable()`, so an explicit null would
+    /// be rejected.
+    var origin: String?
+    var destination: String?
 }
 
 /// The draft the builder mutates — time and aircraft start unset (nil) until the
@@ -154,6 +160,10 @@ struct BriefDraft: Hashable {
     var region: Region = .anywhere
     var rules: Rules = .any
     var vibe: Vibe = .any
+    /// Pinned endpoints. The draft holds the whole airport so the field can show
+    /// its name; only the ident goes on the wire.
+    var origin: Airport?
+    var destination: Airport?
 
     var isComplete: Bool { timeBand != nil && aircraft != nil }
 
@@ -167,7 +177,9 @@ struct BriefDraft: Hashable {
             vibe: vibe,
             aircraft: aircraft,
             legCount: legCount,
-            excludeRecent: excludeRecent.isEmpty ? nil : Array(excludeRecent.suffix(20))
+            excludeRecent: excludeRecent.isEmpty ? nil : Array(excludeRecent.suffix(20)),
+            origin: origin?.ident,
+            destination: destination?.ident
         )
     }
 }

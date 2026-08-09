@@ -56,6 +56,26 @@ struct HeadingClient {
         return try await run(request)
     }
 
+    /// `flight.searchAirports` — query, protected. Typeahead over the server's
+    /// baked airport set; an empty query returns its curated suggestions rather
+    /// than nothing, so the picker always opens on something useful.
+    ///
+    /// Batched GET: the input rides in `input={"0":<input>}`, matching the
+    /// `{"0":<brief>}` body shape `generate` posts.
+    func searchAirports(query: String, limit: Int = 20) async throws -> [Airport] {
+        struct Input: Encodable { let q: String; let limit: Int }
+        let payload = try JSONEncoder().encode(["0": Input(q: query, limit: limit)])
+        var url = base.appendingPathComponent("flight.searchAirports")
+        url.append(queryItems: [
+            URLQueryItem(name: "batch", value: "1"),
+            URLQueryItem(name: "input", value: String(decoding: payload, as: UTF8.self)),
+        ])
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        applyAuth(&request)
+        return try await run(request)
+    }
+
     /// `flight.generate` — mutation, protected.
     func generate(_ brief: Brief) async throws -> GenerateResult {
         var url = base.appendingPathComponent("flight.generate")

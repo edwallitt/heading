@@ -127,10 +127,15 @@ final class AppModel {
         draft.region = region
         draft.rules = rules
         draft.vibe = vibe
+        // A surprise goes anywhere from anywhere: endpoints pinned earlier would
+        // otherwise survive and tie every "surprise" to them.
+        draft.origin = nil
+        draft.destination = nil
 
         var brief = Brief(
             timeBand: time, region: region, rules: rules,
-            vibe: vibe, aircraft: aircraft, legCount: legCount, excludeRecent: nil
+            vibe: vibe, aircraft: aircraft, legCount: legCount, excludeRecent: nil,
+            origin: nil, destination: nil
         )
         brief.excludeRecent = recent.isEmpty ? nil : Array(recent.suffix(recentCap))
         await run(brief)

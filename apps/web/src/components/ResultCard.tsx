@@ -9,6 +9,8 @@ import { Button, Stat } from "./ui.js";
 const RELAXED_COPY: Record<string, string> = {
   dropped_vibe: "No airfields matched that vibe nearby — vibe relaxed.",
   widened_region: "Few matches in that region — search widened.",
+  exceeded_time:
+    "Longer than the time you picked — you named both ends, so the route wins.",
 };
 
 function formatCruise(level: string): string {

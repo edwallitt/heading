@@ -423,3 +423,224 @@ describe("server-side anti-repeat (#3)", () => {
     expect(allRecent.relaxed).toEqual(baseline.relaxed);
   });
 });
+
+describe("fixed departure airport", () => {
+  it("departs only from the requested origin", () => {
+    const index = buildAirportIndex(line("EU", "europe", 4));
+    const { pairs } = candidatePairs(brief({ origin: "EU1" }), index);
+    expect(pairs.length).toBeGreaterThan(0);
+    expect(pairs.every((p) => p.origin.ident === "EU1")).toBe(true);
+    // EU1 is adjacent to both EU0 and EU2, so both directions are offered.
+    expect(pairs.map((p) => p.destination.ident).sort()).toEqual(["EU0", "EU2"]);
+  });
+
+  it("accepts a lower-case ident", () => {
+    const index = buildAirportIndex(line("EU", "europe", 4));
+    const { pairs } = candidatePairs(brief({ origin: "eu1" }), index);
+    expect(pairs.every((p) => p.origin.ident === "EU1")).toBe(true);
+  });
+
+  it("ignores the region dial for the origin but keeps it on destinations", () => {
+    // The pilot named an Asian field while the region dial says Europe: fly
+    // from it anyway, and only widen once Europe proves unreachable.
+    const index = buildAirportIndex([
+      ...line("AS", "asia", 4),
+      ...line("EU", "europe", 4),
+    ]);
+    const { pairs, relaxed } = candidatePairs(
+      brief({ origin: "AS1", region: "europe" }),
+      index,
+    );
+    expect(pairs.every((p) => p.origin.ident === "AS1")).toBe(true);
+    expect(relaxed).toContain("widened_region");
+  });
+
+  it("never relaxes the origin itself", () => {
+    // Vibe and region both starve, so the ladder runs to the end — and every
+    // surviving pair still departs the requested field.
+    const index = buildAirportIndex(line("AS", "asia", 4));
+    const { pairs, relaxed } = candidatePairs(
+      brief({ origin: "AS2", region: "europe", vibe: "mountain" }),
+      index,
+    );
+    expect(relaxed).toEqual(["dropped_vibe", "widened_region"]);
+    expect(pairs.every((p) => p.origin.ident === "AS2")).toBe(true);
+  });
+
+  it("yields nothing for an unknown ident", () => {
+    const index = buildAirportIndex(line("EU", "europe", 4));
+    expect(candidatePairs(brief({ origin: "ZZZZ" }), index).pairs).toEqual([]);
+  });
+
+  it("still applies the aircraft's runway filter to the origin", () => {
+    // A 5,000 ft field can't launch an airliner (7,000 ft paved minimum), even
+    // when the pilot names it — generateFlight turns this into a spoken reason.
+    const index = buildAirportIndex(line("EU", "europe", 4));
+    const { pairs } = candidatePairs(
+      brief({ origin: "EU1", aircraft: "airliner", timeBand: "2hr", rules: "IFR" }),
+      index,
+    );
+    expect(pairs).toEqual([]);
+  });
+
+  it("starts every multi-leg chain at the origin, without revisiting it", () => {
+    const index = buildAirportIndex(spacedLine("EU", 4, 416));
+    const { chains } = candidateChains(
+      brief({ origin: "EU0", legCount: 2, timeBand: "3-5hr" }),
+      index,
+    );
+    expect(chains.length).toBeGreaterThan(0);
+    for (const chain of chains) {
+      expect(chain.airports[0]!.ident).toBe("EU0");
+      expect(chain.airports.filter((a) => a.ident === "EU0")).toHaveLength(1);
+    }
+  });
+});
+
+describe("fixed arrival airport", () => {
+  it("arrives only at the requested airport", () => {
+    // The origin pool must be drawn from within reach OF the arrival: sampling
+    // the region at large would almost never land inside the band.
+    const index = buildAirportIndex(line("EU", "europe", 4));
+    const { pairs } = candidatePairs(brief({ destination: "EU1" }), index);
+    expect(pairs.length).toBeGreaterThan(0);
+    expect(pairs.every((p) => p.destination.ident === "EU1")).toBe(true);
+    expect(pairs.map((p) => p.origin.ident).sort()).toEqual(["EU0", "EU2"]);
+  });
+
+  it("still finds an arrival buried in a large pool", () => {
+    // 300 airports far to the south, identing BEFORE the line near the arrival:
+    // the even-stride 60-origin sample lands entirely inside them. An arrival
+    // search that sampled the region at large would find nothing here, which is
+    // exactly the trap — pinning the arrival must scan around *it*.
+    const template = line("EU", "europe", 1)[0]!;
+    const far: Airport[] = Array.from({ length: 300 }, (_, i) => ({
+      ...template,
+      ident: `AAA${String(i).padStart(3, "0")}`,
+      name: `Far ${i}`,
+      lat: 0,
+      lon: i * 0.05,
+    }));
+    const index = buildAirportIndex([...far, ...line("EU", "europe", 4)]);
+    const { pairs } = candidatePairs(brief({ destination: "EU1" }), index);
+    expect(pairs.length).toBeGreaterThan(0);
+    expect(pairs.every((p) => p.destination.ident === "EU1")).toBe(true);
+    expect(pairs.map((p) => p.origin.ident).sort()).toEqual(["EU0", "EU2"]);
+  });
+
+  it("ignores the region dial for the arrival but keeps it on departures", () => {
+    const index = buildAirportIndex([
+      ...line("AS", "asia", 4),
+      ...line("EU", "europe", 4),
+    ]);
+    const { pairs, relaxed } = candidatePairs(
+      brief({ destination: "AS1", region: "europe" }),
+      index,
+    );
+    expect(pairs.every((p) => p.destination.ident === "AS1")).toBe(true);
+    expect(relaxed).toContain("widened_region");
+  });
+
+  it("ends every multi-leg chain at the arrival, with legs in fly order", () => {
+    const index = buildAirportIndex(spacedLine("EU", 4, 416));
+    const { chains } = candidateChains(
+      brief({ destination: "EU3", legCount: 2, timeBand: "3-5hr" }),
+      index,
+    );
+    expect(chains.length).toBeGreaterThan(0);
+    for (const chain of chains) {
+      expect(chain.airports[chain.airports.length - 1]!.ident).toBe("EU3");
+      // Legs must be rebuilt in the reversed order, not carried over: each leg
+      // has to start where the previous one ended.
+      expect(chain.legs).toHaveLength(2);
+      expect(chain.legs[0]!.origin.ident).toBe(chain.airports[0]!.ident);
+      expect(chain.legs[0]!.destination.ident).toBe(chain.legs[1]!.origin.ident);
+      expect(chain.legs[1]!.destination.ident).toBe("EU3");
+    }
+  });
+
+  it("yields nothing for an unknown ident", () => {
+    const index = buildAirportIndex(line("EU", "europe", 4));
+    expect(candidatePairs(brief({ destination: "ZZZZ" }), index).pairs).toEqual([]);
+  });
+});
+
+describe("both endpoints pinned", () => {
+  it("returns exactly the requested route", () => {
+    const index = buildAirportIndex(line("EU", "europe", 4));
+    const { pairs, relaxed } = candidatePairs(
+      brief({ origin: "EU0", destination: "EU1" }),
+      index,
+    );
+    expect(pairs).toHaveLength(1);
+    expect(pairs[0]!.origin.ident).toBe("EU0");
+    expect(pairs[0]!.destination.ident).toBe("EU1");
+    expect(relaxed).toEqual([]); // ~100 NM: a 44-min block, inside the 45-min band
+  });
+
+  it("flies a route that overruns the time band, and says so", () => {
+    // EU0→EU3 is ~300 NM — a 92-min block against a 45-min brief, and still
+    // well inside turboprop range. The route wins; the overrun is reported.
+    const index = buildAirportIndex(line("EU", "europe", 4));
+    const { pairs, relaxed } = candidatePairs(
+      brief({ origin: "EU0", destination: "EU3" }),
+      index,
+    );
+    expect(pairs).toHaveLength(1);
+    expect(pairs[0]!.destination.ident).toBe("EU3");
+    expect(relaxed).toEqual(["exceeded_time"]);
+  });
+
+  it("refuses a route beyond the aircraft's range", () => {
+    // 5 × 416 NM = 2,080 NM end to end; a turboprop ranges 1,500 NM. Range is
+    // physics, so it refuses where the time band only reports.
+    const index = buildAirportIndex(spacedLine("EU", 6, 416));
+    expect(
+      candidatePairs(brief({ origin: "EU0", destination: "EU5" }), index).pairs,
+    ).toEqual([]);
+  });
+
+  it("never silently substitutes another trip when the route is unusable", () => {
+    const index = buildAirportIndex(line("EU", "europe", 4));
+    // Same field at both ends, and an unknown arrival: both yield nothing at
+    // all rather than some other flight the pilot didn't ask for.
+    expect(
+      candidatePairs(brief({ origin: "EU1", destination: "EU1" }), index).pairs,
+    ).toEqual([]);
+    expect(
+      candidatePairs(brief({ origin: "EU1", destination: "ZZZZ" }), index).pairs,
+    ).toEqual([]);
+  });
+
+  it("ignores region and vibe entirely — both ends are already named", () => {
+    const index = buildAirportIndex(line("AS", "asia", 4));
+    const { pairs, relaxed } = candidatePairs(
+      brief({ origin: "AS0", destination: "AS1", region: "europe", vibe: "mountain" }),
+      index,
+    );
+    expect(pairs).toHaveLength(1);
+    expect(relaxed).toEqual([]); // no spurious dropped_vibe / widened_region
+  });
+
+  it("routes a multi-leg trip through an intermediate stop", () => {
+    const index = buildAirportIndex(spacedLine("EU", 3, 416));
+    const { chains } = candidateChains(
+      brief({ origin: "EU0", destination: "EU2", legCount: 2, timeBand: "3-5hr" }),
+      index,
+    );
+    expect(chains.length).toBeGreaterThan(0);
+    for (const chain of chains) {
+      expect(chain.airports.map((a) => a.ident)).toEqual(["EU0", "EU1", "EU2"]);
+    }
+  });
+
+  it("returns no chain when no intermediate stop is reachable", () => {
+    // Only the two pinned fields exist, so a 2-leg trip has nowhere to stop.
+    const index = buildAirportIndex(spacedLine("EU", 2, 416));
+    const { chains } = candidateChains(
+      brief({ origin: "EU0", destination: "EU1", legCount: 2, timeBand: "3-5hr" }),
+      index,
+    );
+    expect(chains).toEqual([]);
+  });
+});

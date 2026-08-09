@@ -95,6 +95,9 @@ export function App() {
       rules: draft.rules,
       vibe: draft.vibe,
       legCount: draft.legCount,
+      // Only the idents travel; the draft keeps the names for the field labels.
+      origin: draft.origin?.ident,
+      destination: draft.destination?.ident,
     });
   }
 
@@ -104,8 +107,10 @@ export function App() {
 
   function surprise() {
     if (!optionsQuery.data) return;
+    // A surprise goes anywhere from anywhere: endpoints the pilot pinned earlier
+    // would quietly survive `setDraft` and tie every "surprise" to them.
     const brief = randomBrief(optionsQuery.data);
-    setDraft(brief);
+    setDraft({ ...brief, origin: undefined, destination: undefined });
     runBrief(brief);
   }
 

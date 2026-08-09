@@ -31,6 +31,13 @@ export interface ResolvedConstraints {
   region: Region | "anywhere";
   /** Requested vibe tags; empty means no vibe filter. */
   vibeTags: VibeTag[];
+  /**
+   * Fixed departure ident (upper-cased), or undefined to sample origins from
+   * the region pool as usual. Hard — the relaxation ladder never bends it.
+   */
+  originIdent?: string;
+  /** Fixed arrival ident (upper-cased). Equally hard; never relaxed. */
+  destinationIdent?: string;
 }
 
 /** Resolve a brief into constraints. Pure — no data access. */
@@ -52,5 +59,9 @@ export function resolveBrief(brief: Brief): ResolvedConstraints {
     rules: brief.rules === "any" ? aircraft.default_rules : brief.rules,
     region: brief.region,
     vibeTags: brief.vibe === "any" ? [] : [brief.vibe],
+    ...(brief.origin ? { originIdent: brief.origin.trim().toUpperCase() } : {}),
+    ...(brief.destination
+      ? { destinationIdent: brief.destination.trim().toUpperCase() }
+      : {}),
   };
 }

@@ -12,6 +12,7 @@ import {
   type DialOption,
 } from "../dials.js";
 import type { Brief, FlightOptions } from "../trpc.js";
+import { AirportPicker, type OriginChoice } from "./AirportPicker.js";
 import { SegmentedDial, type DialItem } from "./SegmentedDial.js";
 import { Button } from "./ui.js";
 
@@ -25,6 +26,43 @@ export interface Draft {
   rules: Brief["rules"];
   vibe: Brief["vibe"];
   legCount: LegCount;
+  /**
+   * Optional fixed departure. The draft holds the airport's name alongside its
+   * ident so the field can show what was picked; only the ident goes in the brief.
+   */
+  origin?: OriginChoice;
+  /** Optional fixed arrival — the mirror of `origin`. */
+  destination?: OriginChoice;
+}
+
+/**
+ * What the region and vibe dials narrow, given which ends are pinned. Pinning
+ * one end turns them onto the other; pinning both leaves them nothing to do.
+ */
+function endpointHints(draft: Draft): { departure: string; arrival: string } {
+  const { origin, destination } = draft;
+  if (origin && destination) {
+    return {
+      departure: "Both ends pinned — Heading flies this exact route.",
+      arrival: "Region and vibe no longer apply; only the aircraft's range can refuse it.",
+    };
+  }
+  if (origin) {
+    return {
+      departure: "Region and vibe now narrow where you fly to.",
+      arrival: "Optional — leave it and the dispatcher picks the arrival.",
+    };
+  }
+  if (destination) {
+    return {
+      departure: "Optional — leave it and the dispatcher picks the departure.",
+      arrival: "Region and vibe now narrow where you fly from.",
+    };
+  }
+  return {
+    departure: "Optional — leave it and the dispatcher picks the departure too.",
+    arrival: "Optional — pin either end, or neither.",
+  };
 }
 
 interface BriefBuilderProps {
@@ -55,6 +93,7 @@ export function BriefBuilder({
   isPending,
 }: BriefBuilderProps) {
   const { dials, viability, maxLegs } = options;
+  const hints = endpointHints(draft);
 
   const timeItems: DialItem<Brief["timeBand"]>[] = present(
     TIME_OPTIONS,
@@ -129,6 +168,18 @@ export function BriefBuilder({
           onChange={(v) => onChange({ legCount: Number(v) as LegCount })}
         />
         <div className="h-px bg-line" />
+        <AirportPicker
+          placard="Departure"
+          value={draft.origin}
+          onChange={(origin) => onChange({ origin })}
+          hint={hints.departure}
+        />
+        <AirportPicker
+          placard="Arrival"
+          value={draft.destination}
+          onChange={(destination) => onChange({ destination })}
+          hint={hints.arrival}
+        />
         <SegmentedDial
           placard="Region"
           items={present(REGION_OPTIONS, dials.region)}

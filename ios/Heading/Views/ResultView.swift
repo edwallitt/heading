@@ -460,6 +460,8 @@ enum Format {
         switch code {
         case "dropped_vibe": return "No airfields matched that vibe nearby — vibe relaxed."
         case "widened_region": return "Few matches in that region — search widened."
+        case "exceeded_time":
+            return "Longer than the time you picked — you named both ends, so the route wins."
         default: return code
         }
     }
