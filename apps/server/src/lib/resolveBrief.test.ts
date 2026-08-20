@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Brief } from "../types.js";
+import { TOUR_LEG_COUNT, type Brief } from "../types.js";
 import { resolveBrief } from "./resolveBrief.js";
 
 const base: Brief = {
@@ -38,5 +38,15 @@ describe("resolveBrief", () => {
   it("produces a null band for an impossible budget", () => {
     const c = resolveBrief({ ...base, aircraft: "airliner", timeBand: "20min" });
     expect(c.distanceBand).toBeNull();
+  });
+
+  it("tour: keeps the full single-hop band per leg and targets TOUR_LEG_COUNT", () => {
+    const single = resolveBrief(base);
+    const tour = resolveBrief({ ...base, tour: true, legCount: 3 });
+    // The time dial sizes EACH leg — the band is never divided across legs.
+    expect(tour.distanceBand).toEqual(single.distanceBand);
+    expect(tour.legCount).toBe(TOUR_LEG_COUNT); // legCount is ignored
+    expect(tour.tour).toBe(true);
+    expect(resolveBrief(base).tour).toBe(false); // absent flag → not a tour
   });
 });

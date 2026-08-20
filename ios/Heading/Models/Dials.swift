@@ -141,7 +141,11 @@ struct Brief: Codable, Hashable {
     var rules: Rules
     var vibe: Vibe
     var aircraft: Aircraft
-    var legCount: Int // 1, 2, or 3
+    var legCount: Int // 1, 2, or 3 (ignored by the server when `tour` is set)
+    /// Tour mode: a ~6-leg itinerary where the time dial sizes EACH leg. Optional
+    /// so it's omitted from the wire when unset (the server defaults it to false)
+    /// and older stored flights still decode.
+    var tour: Bool? = nil
     var excludeRecent: [String]?
     /// Pinned departure/arrival ICAO idents. Both optional and both omitted from
     /// the JSON when nil (synthesized `Codable` drops nil optionals) — the server
@@ -151,12 +155,22 @@ struct Brief: Codable, Hashable {
     var destination: String?
 }
 
+/// What the Legs dial selects: a concrete count, or tour mode. Tour is not a
+/// count — it's a longer chain where the time dial sizes each leg instead of
+/// the whole trip (mirrors the web `LegChoice`).
+enum LegChoice: Hashable {
+    case count(Int)
+    case tour
+}
+
 /// The draft the builder mutates — time and aircraft start unset (nil) until the
 /// user picks them, mirroring the web `INITIAL_DRAFT`.
 struct BriefDraft: Hashable {
     var timeBand: TimeBand?
     var aircraft: Aircraft?
     var legCount: Int = 1
+    /// Tour mode — outranks `legCount`, which keeps its last concrete value.
+    var tour: Bool = false
     var region: Region = .anywhere
     var rules: Rules = .any
     var vibe: Vibe = .any
@@ -177,6 +191,7 @@ struct BriefDraft: Hashable {
             vibe: vibe,
             aircraft: aircraft,
             legCount: legCount,
+            tour: tour ? true : nil, // omitted when off; the server defaults it
             excludeRecent: excludeRecent.isEmpty ? nil : Array(excludeRecent.suffix(20)),
             origin: origin?.ident,
             destination: destination?.ident

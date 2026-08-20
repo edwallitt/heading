@@ -36,14 +36,20 @@ six dials ─▶ constraints ─▶ candidate pool ─▶ Opus picks + writes �
 | --- | --- |
 | **Time available** | 20 min · 45 min · 1 hr · 2 hr · 3–5 hr · long haul |
 | **Aircraft** | small prop · turboprop · regional jet · airliner |
-| **Legs** | single hop · 2 legs · 3 legs |
+| **Legs** | single hop · 2 legs · 3 legs · tour (~6 legs) |
 | **Region** | anywhere · N./S. America · Europe · Africa · Asia · Oceania · Caribbean |
 | **Flight rules** | any · VFR · IFR |
 | **Vibe** | mountains · coastal · city skylines · notable · hub to hub · long overwater · surprise me |
 
-Pick **2 or 3 legs** for an open chain (A→B→C) — a multi-stop tour where you land
+Pick **2 or 3 legs** for an open chain (A→B→C) — a multi-stop trip where you land
 at every stop. The time budget is shared across the whole trip, so each leg is
 shorter (and each carries its own taxi/climb/descent overhead).
+
+Pick **tour** and the time dial changes meaning: it sizes **each leg** instead of
+the whole trip. One dispatch returns a whole multi-session itinerary of around
+six legs — a named tour with an overview, a one-line dispatcher's note per leg,
+and a per-leg distance/block/cruise breakdown — meant to be flown at your own
+pace across as many sim sessions as you like.
 
 Incompatible combinations grey out live as you pick (an airliner can't fit a
 20-minute flight; three legs won't fit a short budget) — the narrowing rules come
@@ -62,6 +68,10 @@ pipeline relaxes it rather than refusing a brief.
 - **Brief builder** with live progressive narrowing and large, touch-friendly controls.
 - **Single or multi-leg** — a single hop, or an open 2–3 leg chain (A→B→C) with a
   per-leg breakdown (distance and cruise altitude for each hop).
+- **Tours** — an itinerary of ~6 legs, each sized to the time dial, generated in
+  one dispatch: a model-written tour name, an overview of the whole journey, and
+  a note per leg, with all the usual weather/field/export enrichment. No progress
+  tracking by design — a tour is a document; the dispatch log keeps it.
 - **Hero result card** — the route (origin → destination, or the full chain), the
   briefing prose, the one-line *why*, cruise level, block time, rules and aircraft
   as instrument readouts.
@@ -90,13 +100,19 @@ pipeline relaxes it rather than refusing a brief.
 - **Open in SimBrief** and, for VFR, **Download `.pln`** (loads in MSFS 2024).
 - **Shareable permalink** — the whole flight encoded into the URL. Paste a link
   and it reproduces the exact card, map and all, with no new AI call.
+- **Dispatch log** — the last 20 flights this device generated, kept locally
+  (`localStorage` on the web, `UserDefaults` on iOS/macOS). Open any of them to get the
+  whole card back — map, weather, field data, `.pln` and all — with no server
+  call and no new AI spend, or re-run its brief for a fresh take on the same
+  dials. Only flights *you* dispatched are logged, never one opened from a
+  shared link.
 - **Surprise me** — a random but always-viable brief, dispatched in one tap.
 - **Anti-repeat** — *Generate again* avoids recently shown airports.
 - **Honest relaxation** — if the vibe or region had to be loosened to find a
   match, the card says so.
 
-Stateless by design: **no database**. The only thing that persists is the
-shareable link.
+Stateless by design: **no database**. Nothing is stored server-side — the only
+things that persist are the shareable link and each device's own local log.
 
 ---
 
@@ -105,6 +121,9 @@ shareable link.
 - **Web** (`apps/web`) — React + Vite + TypeScript, TanStack Query, Tailwind v3,
   MapLibre GL JS. "Glass cockpit at dusk" design system (tokens in
   `tailwind.config.js`).
+- **iOS & macOS** (`ios/`) — one native SwiftUI target building for both, with
+  MapKit route maps. A pure client of the same tRPC API; see
+  [`ios/README.md`](ios/README.md).
 - **Server** (`apps/server`) — Hono + tRPC over HTTP at `/trpc`; Anthropic SDK
   (Claude Opus) for dispatch; pure libraries for geo, block-time, VFR altitude,
   SimBrief and `.pln` export.
@@ -125,6 +144,7 @@ apps/
   web/      Vite + React brief builder and result card
 packages/
   shared/   AppRouter type re-export (web ← shared ← server)
+ios/        native SwiftUI client — one target, iOS + macOS
 ```
 
 ---

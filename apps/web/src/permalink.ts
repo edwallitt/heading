@@ -62,8 +62,12 @@ type LegWaypoint = Flight["legs"][number]["waypoints"][number];
  * Normalise each leg's scenic waypoints to the structured shape. Links minted
  * before waypoints carried coordinates encode them as "lat,lon" strings —
  * convert those to user waypoints; keep valid objects; drop anything else.
+ *
+ * Exported for `history.ts`: a flight read back out of localStorage is the same
+ * problem as a flight read out of a URL hash — stored by an older build, and
+ * only as trustworthy as its shape.
  */
-function normalizeWaypoints(flight: Flight): Flight {
+export function normalizeWaypoints(flight: Flight): Flight {
   let userCount = 0;
   const legs = flight.legs.map((leg) => {
     const raw: unknown = leg.waypoints;
@@ -101,8 +105,8 @@ export function clearPermalink(): void {
   history.replaceState(null, "", window.location.pathname + window.location.search);
 }
 
-/** Defensive shape guard — the hash is untrusted input. */
-function isFlightLike(v: unknown): v is Flight {
+/** Defensive shape guard — the hash (and stored history) is untrusted input. */
+export function isFlightLike(v: unknown): v is Flight {
   if (!v || typeof v !== "object") return false;
   const f = v as Record<string, unknown>;
   if (

@@ -152,15 +152,11 @@ private struct AirportSearchSheet: View {
                 }
             }
             .listStyle(.plain)
-            .searchable(
-                text: $query,
-                placement: .navigationBarDrawer(displayMode: .always),
-                prompt: "ICAO or airport name"
-            )
-            .textInputAutocapitalization(.characters)
+            .searchableCompat(text: $query, prompt: "ICAO or airport name")
+            .uppercasedInput()
             .autocorrectionDisabled()
             .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineNavigationTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -168,6 +164,11 @@ private struct AirportSearchSheet: View {
             }
             .task(id: query) { await search() }
         }
+        // A Mac sheet is sized by its content; the list would otherwise open as
+        // a sliver.
+        #if os(macOS)
+        .frame(minWidth: 480, minHeight: 520)
+        #endif
     }
 
     private func search() async {

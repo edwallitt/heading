@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- macOS only (CODE_SIGN_ENTITLEMENTS is scoped to the macosx SDK). -->
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<!-- Without this, every tRPC call fails silently under the sandbox. -->
+	<key>com.apple.security.network.client</key>
+	<true/>
+	<!-- Saving the .pln wherever the user points the save panel. -->
+	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
+</dict>
+</plist>

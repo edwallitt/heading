@@ -67,11 +67,18 @@ export const AIRCRAFT_OPTIONS: DialOption<Aircraft>[] = [
   { value: "airliner", label: "Airliner" },
 ];
 
+/**
+ * Legs dial value: a concrete count, or tour mode. Tour is not a count — it's
+ * a longer chain where the time dial sizes each leg instead of the whole trip.
+ */
+export type LegChoice = `${LegCount}` | "tour";
+
 /** Leg-count dial. Values are strings for the dial; the Draft stores the number. */
-export const LEG_OPTIONS: DialOption<`${LegCount}`>[] = [
+export const LEG_OPTIONS: DialOption<LegChoice>[] = [
   { value: "1", label: "Single hop" },
   { value: "2", label: "2 legs" },
   { value: "3", label: "3 legs" },
+  { value: "tour", label: "Tour", hint: "A whole itinerary — the time you pick sizes each leg" },
 ];
 
 const TIME_LABEL: Record<TimeBand, string> = Object.fromEntries(

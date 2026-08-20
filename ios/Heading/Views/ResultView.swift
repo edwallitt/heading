@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 /// The dispatched-flight card: route header, map, briefing prose, instrument
 /// readouts, per-leg breakdown, live weather, golden hour and exports.
@@ -7,10 +6,16 @@ struct ResultView: View {
     @Environment(AppModel.self) private var model
     let flight: Flight
     var isShared: Bool = false
+    /// Set when this card was opened from the dispatch log, so "fly it again"
+    /// can re-run *this* flight's brief rather than the last one dispatched.
+    var record: FlightRecord?
 
+    #if os(iOS)
     /// The .pln written to a temp file once (for VFR), so it isn't rewritten on
-    /// every render.
+    /// every render. macOS writes straight to a chosen location instead — see
+    /// `PlanSaver`.
     @State private var plnFileURL: URL?
+    #endif
     /// Flips true on appear to fire a one-shot success haptic as the flight lands.
     @State private var landed = false
 
@@ -22,6 +27,7 @@ struct ResultView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 statusStrip
+                if let name = flight.tour_name { tourHeader(name) }
                 RouteHeader(flight: flight)
                     .contextMenu { copyButton("Copy route", routeString) }
                 FlightMapView(flight: flight)
@@ -47,9 +53,21 @@ struct ResultView: View {
             .padding(.bottom, 40)
         }
         .scrollIndicators(.hidden)
+        #if os(iOS)
+        // The card supplies its own route header, so the bar stays empty. On the
+        // Mac the window title is the route — set by `MacRootView` — and an
+        // empty title here would blank it.
         .navigationTitle("")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineNavigationTitle()
         .task { if plnFileURL == nil { plnFileURL = makePlnFile() } }
+        #else
+        // Hand the menu bar what it needs to export or share *this* card.
+        .focusedSceneValue(\.displayedFlight, DisplayedFlight(
+            planFilename: flight.isVFR ? flight.pln_filename : nil,
+            planContents: flight.isVFR ? flight.pln : nil,
+            shareLink: Permalink.build(flight: flight, origin: model.config.origin)
+        ))
+        #endif
         .onAppear { landed = true }
         .sensoryFeedback(.success, trigger: landed)
     }
@@ -57,9 +75,26 @@ struct ResultView: View {
     /// A pasteboard copy action for a context menu.
     private func copyButton(_ title: String, _ text: String) -> some View {
         Button {
-            UIPasteboard.general.string = text
+            Pasteboard.copy(text)
         } label: {
             Label(title, systemImage: "doc.on.doc")
+        }
+    }
+
+    // MARK: Tour header
+
+    /// The tour's title block: a magenta placard with the leg count, then the
+    /// model-written name. Sits above the route chain, like the web card.
+    private func tourHeader(_ name: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("TOUR · \(flight.legs.count) LEGS")
+                .font(.system(.caption2, design: .rounded).weight(.bold))
+                .tracking(1.5)
+                .foregroundStyle(Theme.accent)
+            Text(name)
+                .font(.system(.title, design: .rounded).weight(.heavy))
+                .foregroundStyle(Theme.chalk)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -106,7 +141,10 @@ struct ResultView: View {
             let cols = [GridItem(.flexible()), GridItem(.flexible())]
             LazyVGrid(columns: cols, alignment: .leading, spacing: 18) {
                 Stat(label: "Cruise", value: Format.cruise(flight.cruise_level), accent: true)
-                Stat(label: "Block time", value: Format.blockTime(flight.est_block_min))
+                Stat(
+                    label: flight.tour_name != nil ? "Total block" : "Block time",
+                    value: Format.blockTime(flight.est_block_min)
+                )
                 Stat(label: "Rules", value: flight.rules)
                 Stat(label: "Aircraft", value: aircraftLabel)
             }
@@ -138,13 +176,19 @@ struct ResultView: View {
                                     .font(.caption)
                                     .foregroundStyle(Theme.muted)
                             }
+                            if let note = leg.note {
+                                Text(note)
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                         Spacer()
                         VStack(alignment: .trailing, spacing: 2) {
                             Text("\(Int(leg.dist_nm.rounded())) NM")
                                 .font(.subheadline).monospacedDigit()
                                 .foregroundStyle(Theme.chalk)
-                            Text(Format.cruise(leg.cruise_level))
+                            Text(blockAndCruise(leg))
                                 .font(.caption).monospacedDigit()
                                 .foregroundStyle(Theme.muted)
                         }
@@ -153,6 +197,14 @@ struct ResultView: View {
                 }
             }
         }
+    }
+
+    /// "0:48 · 4,500 ft" — per-leg block time (when the flight carries it)
+    /// alongside the cruise level.
+    private func blockAndCruise(_ leg: FlightLeg) -> String {
+        let cruise = Format.cruise(leg.cruise_level)
+        guard let block = leg.block_min else { return cruise }
+        return "\(Format.blockTime(block)) · \(cruise)"
     }
 
     // MARK: Scenic waypoints (single-leg "Via" line)
@@ -238,6 +290,7 @@ struct ResultView: View {
                 .buttonStyle(CourseButtonStyle(prominent: false))
             }
 
+            #if os(iOS)
             if flight.isVFR, let plnFileURL {
                 ShareLink(item: plnFileURL) {
                     Label("Save .pln", systemImage: "doc.badge.arrow.up")
@@ -245,25 +298,53 @@ struct ResultView: View {
                 }
                 .buttonStyle(CourseButtonStyle(prominent: false))
             }
-
-            if !isShared {
+            #else
+            // MSFS 2024 doesn't run on macOS, so the .pln has to travel to the
+            // Windows box — a save panel pointed at iCloud Drive or a share
+            // beats a temp file behind a share sheet.
+            if flight.isVFR, let pln = flight.pln, let name = flight.pln_filename {
                 Button {
-                    model.clearResult()
-                    Task { await model.again() }
+                    PlanSaver.save(SavablePlan(filename: name, contents: pln))
                 } label: {
-                    Label("Generate again", systemImage: "arrow.triangle.2.circlepath")
+                    Label("Save .pln…", systemImage: "doc.badge.arrow.up")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(Theme.muted)
-                .padding(.top, 2)
+                .buttonStyle(CourseButtonStyle(prominent: false))
+            }
+            #endif
+
+            if !isShared {
+                regenerateButton("Generate again") {
+                    model.clearResult()
+                    Task { await model.again() }
+                }
+            } else if let record {
+                // Close the log first — the dispatch overlay is on the root
+                // screen, and would otherwise animate in behind this sheet.
+                regenerateButton("Fly this brief again") {
+                    model.showHistory = false
+                    Task { await model.againFrom(record) }
+                }
             }
         }
         .padding(.top, 6)
     }
 
-    /// Write the .pln to a temp file so it can be shared to Files/AirDrop. Called
-    /// once from `.task`, not on every render.
+    private func regenerateButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: "arrow.triangle.2.circlepath")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Theme.muted)
+        .padding(.top, 2)
+    }
+
+    #if os(iOS)
+    /// Write the .pln to a temp file so it can be shared to Files/AirDrop.
+    ///
+    /// Called from `.task` on a fresh view instance, so a card re-opened from the
+    /// log after the OS purged the temp directory simply writes it again.
     private func makePlnFile() -> URL? {
         guard let pln = flight.pln, let name = flight.pln_filename else { return nil }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
@@ -274,6 +355,7 @@ struct ResultView: View {
             return nil
         }
     }
+    #endif
 
     // MARK: Footnotes
 

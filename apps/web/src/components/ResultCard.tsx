@@ -153,6 +153,16 @@ export function ResultCard({ flight, onAgain, isShared }: ResultCardProps) {
       <div className="flex flex-col gap-6 p-5 sm:p-7">
         {leg ? (
           <header className="flex flex-col gap-5">
+            {flight.tour_name ? (
+              <div>
+                <div className="placard mb-1 text-course">
+                  Tour · {legs.length} legs
+                </div>
+                <h2 className="font-instrument text-2xl font-semibold tracking-wide text-chalk sm:text-3xl">
+                  {flight.tour_name}
+                </h2>
+              </div>
+            ) : null}
             {singleLeg ? (
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
@@ -199,23 +209,27 @@ export function ResultCard({ flight, onAgain, isShared }: ResultCardProps) {
             {!singleLeg ? (
               <div className="divide-y divide-line overflow-hidden rounded-lg border border-line text-sm">
                 {legs.map((l, idx) => (
-                  <div
-                    key={`${l.from_icao}-${l.to_icao}-${idx}`}
-                    className="flex items-center justify-between gap-3 px-3.5 py-2"
-                  >
-                    <span className="font-instrument tracking-wide text-chalk">
-                      <span className="text-mute">{idx + 1}.</span> {l.from_icao}{" "}
-                      <span className="text-course/70">→</span> {l.to_icao}
-                      {l.waypoints.length > 0 ? (
-                        <span className="text-xs text-mute">
-                          {" "}
-                          via {l.waypoints.map((w) => w.ident).join(", ")}
-                        </span>
-                      ) : null}
-                    </span>
-                    <span className="tabular-nums text-mute">
-                      {l.dist_nm.toLocaleString()} NM · {formatCruise(l.cruise_level)}
-                    </span>
+                  <div key={`${l.from_icao}-${l.to_icao}-${idx}`} className="px-3.5 py-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="font-instrument tracking-wide text-chalk">
+                        <span className="text-mute">{idx + 1}.</span> {l.from_icao}{" "}
+                        <span className="text-course/70">→</span> {l.to_icao}
+                        {l.waypoints.length > 0 ? (
+                          <span className="text-xs text-mute">
+                            {" "}
+                            via {l.waypoints.map((w) => w.ident).join(", ")}
+                          </span>
+                        ) : null}
+                      </span>
+                      <span className="shrink-0 tabular-nums text-mute">
+                        {l.dist_nm.toLocaleString()} NM
+                        {l.block_min ? ` · ${formatBlock(l.block_min)}` : ""} ·{" "}
+                        {formatCruise(l.cruise_level)}
+                      </span>
+                    </div>
+                    {l.note ? (
+                      <p className="mt-1 text-xs leading-relaxed text-mute">{l.note}</p>
+                    ) : null}
                   </div>
                 ))}
               </div>
@@ -232,7 +246,9 @@ export function ResultCard({ flight, onAgain, isShared }: ResultCardProps) {
 
         <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-line sm:grid-cols-4 [&>*]:border-line [&>*:nth-child(odd)]:border-r sm:[&>*]:border-r sm:[&>*:last-child]:border-r-0 [&>*:nth-child(n+3)]:border-t sm:[&>*:nth-child(n+3)]:border-t-0">
           <Stat label="Cruise">{formatCruise(flight.cruise_level)}</Stat>
-          <Stat label="Block time">{formatBlock(flight.est_block_min)}</Stat>
+          <Stat label={flight.tour_name ? "Total block" : "Block time"}>
+            {formatBlock(flight.est_block_min)}
+          </Stat>
           <Stat label="Rules">{flight.rules}</Stat>
           <Stat label="Aircraft">
             {aircraftLabel(flight.brief.aircraft)}

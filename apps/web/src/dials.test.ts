@@ -30,8 +30,8 @@ describe("dial option lists", () => {
     }
   });
 
-  it("exposes the leg-count dial as the numeric strings 1–3", () => {
-    expect(LEG_OPTIONS.map((o) => o.value)).toEqual(["1", "2", "3"]);
+  it("exposes the leg dial as the numeric strings 1–3 plus tour mode", () => {
+    expect(LEG_OPTIONS.map((o) => o.value)).toEqual(["1", "2", "3", "tour"]);
   });
 });
 

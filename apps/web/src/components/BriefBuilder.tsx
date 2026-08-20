@@ -10,6 +10,7 @@ import {
   legsDisabledReason,
   timeDisabledReason,
   type DialOption,
+  type LegChoice,
 } from "../dials.js";
 import type { Brief, FlightOptions } from "../trpc.js";
 import { AirportPicker, type OriginChoice } from "./AirportPicker.js";
@@ -26,6 +27,8 @@ export interface Draft {
   rules: Brief["rules"];
   vibe: Brief["vibe"];
   legCount: LegCount;
+  /** Tour mode — outranks `legCount`, which keeps its last concrete value. */
+  tour: boolean;
   /**
    * Optional fixed departure. The draft holds the airport's name alongside its
    * ident so the field can show what was picked; only the ident goes in the brief.
@@ -125,11 +128,14 @@ export function BriefBuilder({
 
   // Legs greys out only once time AND aircraft are chosen (max legs depends on
   // both). Picking legs first leaves them all enabled; the server's no-flight
-  // path catches any combination that still can't be filled.
-  const legItems: DialItem<`${LegCount}`>[] = present(
-    LEG_OPTIONS,
-    dials.legCount.map(String),
-  ).map((o) => {
+  // path catches any combination that still can't be filled. Tour is exempt
+  // from the cap: its legs are each a full single-hop band, so it's viable
+  // wherever the time×aircraft cell itself is (which the other dials gate).
+  const legItems: DialItem<LegChoice>[] = present(LEG_OPTIONS, [
+    ...dials.legCount.map(String),
+    ...(options.tourLegs ? ["tour"] : []),
+  ]).map((o) => {
+    if (o.value === "tour") return o;
     const n = Number(o.value);
     const capped =
       draft.timeBand && draft.aircraft
@@ -150,7 +156,7 @@ export function BriefBuilder({
     <section className="rounded-xl border border-line bg-panel/60 shadow-panel backdrop-blur-sm">
       <div className="flex flex-col gap-7 p-5 sm:p-7">
         <SegmentedDial
-          placard="Time available"
+          placard={draft.tour ? "Time per leg" : "Time available"}
           items={timeItems}
           value={draft.timeBand}
           onChange={(v) => onChange({ timeBand: v })}
@@ -161,12 +167,25 @@ export function BriefBuilder({
           value={draft.aircraft}
           onChange={(v) => onChange({ aircraft: v })}
         />
-        <SegmentedDial
-          placard="Legs"
-          items={legItems}
-          value={`${draft.legCount}` as `${LegCount}`}
-          onChange={(v) => onChange({ legCount: Number(v) as LegCount })}
-        />
+        <div className="flex flex-col gap-2">
+          <SegmentedDial
+            placard="Legs"
+            items={legItems}
+            value={draft.tour ? "tour" : (`${draft.legCount}` as LegChoice)}
+            onChange={(v) =>
+              v === "tour"
+                ? onChange({ tour: true })
+                : onChange({ tour: false, legCount: Number(v) as LegCount })
+            }
+          />
+          {draft.tour ? (
+            <p className="text-xs leading-relaxed text-mute">
+              A whole itinerary of ~{options.tourLegs} legs, dispatched in one go —
+              the time dial now sizes <span className="text-chalk">each leg</span>,
+              not the whole trip. Fly it at your own pace.
+            </p>
+          ) : null}
+        </div>
         <div className="h-px bg-line" />
         <AirportPicker
           placard="Departure"

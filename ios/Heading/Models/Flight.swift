@@ -27,6 +27,10 @@ struct FlightLeg: Codable, Hashable, Identifiable {
     let to_lon: Double
     let dist_nm: Double
     let cruise_level: String
+    /// Per-leg block time (min). Optional: flights stored before it existed lack it.
+    let block_min: Int?
+    /// One-line dispatcher's note (tour flights, model-written).
+    let note: String?
     let waypoints: [Waypoint]
 
     var id: String { "\(from_icao)-\(to_icao)-\(dist_nm)" }
@@ -109,6 +113,8 @@ struct Flight: Codable, Hashable, Identifiable {
     let rules: String // narrowed: "VFR" | "IFR"
     let overview: String
     let why_this: String
+    /// Short evocative title — tour flights only.
+    let tour_name: String?
     let legs: [FlightLeg]
     let relaxed: [String]
     let source: String // "llm" | "fallback"

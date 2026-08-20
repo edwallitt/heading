@@ -83,7 +83,7 @@ struct BriefBuilderView: View {
 
     private func timeDial(_ o: FlightOptions) -> some View {
         SegmentedDial(
-            title: "Time available",
+            title: model.draft.tour ? "Time per leg" : "Time available",
             options: o.timeBands.map { t in
                 DialOption(
                     value: t,
@@ -118,20 +118,44 @@ struct BriefBuilderView: View {
         )
     }
 
+    /// The leg dial: the concrete counts, plus Tour when the server offers it.
+    /// Tour is exempt from the max-legs cap — its legs are each a full
+    /// single-hop band, so it's viable wherever the time×aircraft cell is
+    /// (which the other two dials already gate).
     private func legsDial(_ o: FlightOptions) -> some View {
-        SegmentedDial(
-            title: "Legs",
-            options: o.legCounts.map { n in
-                DialOption(
-                    value: n,
-                    label: legLabel(n),
-                    enabled: o.legEnabled(n, aircraft: model.draft.aircraft, time: model.draft.timeBand),
-                    disabledReason: legReason(n)
-                )
-            },
-            selected: model.draft.legCount,
-            onSelect: { model.draft.legCount = $0 }
-        )
+        var choices: [DialOption<LegChoice>] = o.legCounts.map { n in
+            DialOption(
+                value: .count(n),
+                label: legLabel(n),
+                enabled: o.legEnabled(n, aircraft: model.draft.aircraft, time: model.draft.timeBand),
+                disabledReason: legReason(n)
+            )
+        }
+        if o.tourLegs != nil {
+            choices.append(DialOption(value: .tour, label: "Tour", symbol: "map"))
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            SegmentedDial(
+                title: "Legs",
+                options: choices,
+                selected: model.draft.tour ? LegChoice.tour : .count(model.draft.legCount),
+                onSelect: { choice in
+                    switch choice {
+                    case .tour:
+                        model.draft.tour = true
+                    case .count(let n):
+                        model.draft.tour = false
+                        model.draft.legCount = n
+                    }
+                }
+            )
+            if model.draft.tour, let tourLegs = o.tourLegs {
+                Text("A whole itinerary of ~\(tourLegs) legs, dispatched in one go — the time dial now sizes each leg, not the whole trip. Fly it at your own pace.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     private func regionDial(_ o: FlightOptions) -> some View {

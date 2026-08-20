@@ -154,6 +154,16 @@ export interface Navaid {
 /** Number of legs in a trip: 1 (a single hop) to 3 (an open chain A→B→C). */
 export type LegCount = 1 | 2 | 3;
 
+/** Legs a tour aims for. Not a `LegCount`: tours budget time per leg, not total. */
+export const TOUR_LEG_COUNT = 6;
+
+/**
+ * Shortest chain accepted as a tour when the pool can't sustain the full
+ * length (thin regions, tight bands). Best-effort by design — a tour promises
+ * "around six legs", so a five-leg chain beats a refusal.
+ */
+export const TOUR_MIN_LEGS = 4;
+
 /**
  * The six dials (§3). `region: "anywhere"` and `vibe: "any"` mean no filter.
  * `legCount` &gt; 1 requests an open multi-stop chain; the time budget is spread
@@ -166,6 +176,13 @@ export interface Brief {
   vibe: VibeTag | "any";
   aircraft: AircraftCategory;
   legCount: LegCount;
+  /**
+   * Tour mode: a longer open chain (~{@link TOUR_LEG_COUNT} legs) where the
+   * time dial sizes EACH leg instead of the whole trip — "45 min" means every
+   * hop is about 45 minutes. When set, `legCount` is ignored. Optional so
+   * internal callers predating tours stay valid; the API schema defaults it.
+   */
+  tour?: boolean;
   /**
    * Fixed departure airport (ICAO ident), or undefined to let the dispatcher
    * pick the origin too. Unlike the region/vibe dials this is never relaxed —
@@ -302,6 +319,17 @@ export interface FlightLeg {
    * and a westbound leg of the same trip take different legal altitudes.
    */
   cruise_level: string;
+  /**
+   * Estimated block time for THIS leg (min) — overhead + cruise, our math.
+   * Optional only because flights stored before it existed (permalinks,
+   * history) lack it; every freshly generated leg carries it.
+   */
+  block_min?: number;
+  /**
+   * One-line dispatcher's note for the leg (tour flights, model-written).
+   * Optional: absent on non-tour flights and on the algorithmic fallback.
+   */
+  note?: string;
   /** VFR scenic waypoints (resolved, on-corridor); empty = great-circle direct. */
   waypoints: Waypoint[];
 }
@@ -321,6 +349,11 @@ export interface Flight {
   rules: Rules;
   overview: string;
   why_this: string;
+  /**
+   * Short evocative title for a tour ("Highlands & Islands") — tour flights
+   * only. Model-written; the fallback templates one from the endpoints.
+   */
+  tour_name?: string;
   legs: FlightLeg[];
   /** What (if anything) was relaxed, for the honest result-card note. */
   relaxed: string[];

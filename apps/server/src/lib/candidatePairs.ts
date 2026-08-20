@@ -1,5 +1,11 @@
 import type { AirportIndex } from "../data/airportIndex.js";
-import { TIME_BAND_MINUTES, type Airport, type Brief, type CandidatePair } from "../types.js";
+import {
+  TIME_BAND_MINUTES,
+  TOUR_MIN_LEGS,
+  type Airport,
+  type Brief,
+  type CandidatePair,
+} from "../types.js";
 import { estBlockMin } from "./blockTime.js";
 import { boundingBox, greatCircleNm } from "./geo.js";
 import { resolveBrief, type ResolvedConstraints } from "./resolveBrief.js";
@@ -286,22 +292,27 @@ function buildChains(
   // that can't reach it dead-end and the next one is tried, exactly as a seed
   // that runs out of onward airports does today.
   const finalStop = c.destinationIdent ? index.byIdent(c.destinationIdent) : undefined;
+  // Tours accept best-effort chains ("around six legs") — but never when the
+  // arrival is pinned, where a short chain wouldn't end on the named field.
+  const minLegs = c.tour && !finalStop ? TOUR_MIN_LEGS : legCount;
   const chains: CandidateChain[] = [];
   for (const seed of seeds) {
-    const chain = extendChain(seed, c, index, legCount, recent, finalStop);
+    const chain = extendChain(seed, c, index, legCount, minLegs, recent, finalStop);
     if (chain) chains.push(chain);
     if (chains.length >= opts.limit) break;
   }
 
   // Soft rank: fewer recently-shown airports first (anti-repeat, counted across
   // the whole chain — origins repeat hardest on single-leg regenerates), then
-  // vibe match desc, shorter total first, then idents for determinism. Empty
-  // recency list → every penalty 0 → identical order to before.
+  // fuller chains first (only tours vary in length), then vibe match desc,
+  // shorter total first, then idents for determinism. Empty recency list →
+  // every penalty 0 → identical order to before.
   const recencyPenalty = (chain: CandidateChain): number =>
     chain.airports.reduce((n, a) => n + (recent.has(a.ident) ? 1 : 0), 0);
   chains.sort(
     (a, b) =>
       recencyPenalty(a) - recencyPenalty(b) ||
+      b.legs.length - a.legs.length ||
       b.vibeScore - a.vibeScore ||
       a.totalDistanceNm - b.totalDistanceNm ||
       a.airports[0]!.ident.localeCompare(b.airports[0]!.ident) ||
@@ -312,14 +323,18 @@ function buildChains(
 
 /**
  * Greedily grow a seed pair to `legCount + 1` airports. From each endpoint, take
- * the best-ranked reachable destination not already in the chain. Returns null
- * if a leg dead-ends before the target length (the caller tries the next seed).
+ * the best-ranked reachable destination not already in the chain. A dead end
+ * before `minLegs` legs discards the seed (the caller tries the next one); at or
+ * past `minLegs` the partial chain is kept — the tour case, where "around six
+ * legs" beats a refusal. For non-tour trips `minLegs === legCount`, so a short
+ * chain is never returned.
  */
 function extendChain(
   seed: CandidatePair,
   c: ResolvedConstraints,
   index: AirportIndex,
   legCount: number,
+  minLegs: number,
   recent: ReadonlySet<string>,
   finalStop?: Airport,
 ): CandidateChain | null {
@@ -338,7 +353,10 @@ function extendChain(
       : rankedDestinations(from, c, index, recent).find(
           (d) => !used.has(d.destination.ident),
         );
-    if (!next) return null; // this seed can't reach the requested length
+    if (!next) {
+      if (!finalStop && legs.length >= minLegs) break; // good-enough tour
+      return null; // this seed can't reach the requested length
+    }
     used.add(next.destination.ident);
     airports.push(next.destination);
     legs.push({ origin: from, destination: next.destination, distanceNm: next.distanceNm });

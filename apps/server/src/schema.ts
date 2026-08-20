@@ -33,6 +33,9 @@ export const briefSchema = z.object({
   // without widening the client-facing input type to `unknown` (which `.catch`
   // would). Out-of-range values are rejected — our own client never sends them.
   legCount: z.union([z.literal(1), z.literal(2), z.literal(3)]).default(1),
+  // Tour mode (~6 legs, time band sized PER LEG). `.default(false)` keeps every
+  // existing client valid; when true, `legCount` is ignored by the resolver.
+  tour: z.boolean().default(false),
   // Optional fixed endpoints. Shape-only validation here (four letters);
   // whether the ident actually exists — and whether the aircraft can use it —
   // is answered by the generator against the baked set, so the client gets a

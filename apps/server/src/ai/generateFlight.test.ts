@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { buildAirportIndex } from "../data/airportIndex.js";
 import type { CandidateChain } from "../lib/candidatePairs.js";
-import type {
-  Airport,
-  AirportWeather,
-  Brief,
-  Navaid,
-  Region,
-  VibeTag,
+import {
+  TOUR_LEG_COUNT,
+  type Airport,
+  type AirportWeather,
+  type Brief,
+  type Navaid,
+  type Region,
+  type VibeTag,
 } from "../types.js";
 import type { WeatherProvider } from "../weather/metar.js";
 import type { LlmClient } from "./client.js";
@@ -131,6 +132,63 @@ describe("generateFlight — model output validation", () => {
     // Templated overview references the real distance + idents.
     expect(res.flight.overview).toMatch(/NM .*hop from/);
     expect(res.flight.legs[0]!.from_icao).toBe("EU0");
+  });
+});
+
+describe("generateFlight — tours", () => {
+  // 8 airports ~100 NM apart: a 45-min turboprop tour walks the full 6 legs.
+  const tourIndex = buildAirportIndex(line("EU", "europe", 8));
+  const tourBrief = () => brief({ tour: true, vibe: "any" });
+
+  it("dispatches a full tour with the model's name and per-leg notes, clamped", async () => {
+    const m = mockClient([
+      ok(0, {
+        tour_name: "The Meridian Line",
+        // Two more notes than legs — the extras must be dropped, never fatal.
+        leg_notes: ["n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8"],
+      }),
+    ]);
+    const res = await generateFlight(tourBrief(), { index: tourIndex, client: m.client });
+
+    expect(res.status).toBe("ok");
+    if (res.status !== "ok") return;
+    expect(res.flight.tour_name).toBe("The Meridian Line");
+    expect(res.flight.legs).toHaveLength(TOUR_LEG_COUNT);
+    expect(res.flight.legs.map((l) => l.note)).toEqual([
+      "n1", "n2", "n3", "n4", "n5", "n6",
+    ]);
+    // Every leg carries its own block time, and the prompt spells out the
+    // per-leg time semantics so the model doesn't read the tour as impossible.
+    for (const l of res.flight.legs) expect(l.block_min).toBeGreaterThan(0);
+    expect(m.inputs[0]!.user).toMatch(/PER LEG/);
+    expect(m.inputs[0]!.system).toMatch(/tour_name/);
+  });
+
+  it("templates an endpoint-derived tour name on the algorithmic fallback", async () => {
+    const res = await generateFlight(tourBrief(), { index: tourIndex }); // no client
+    expect(res.status).toBe("ok");
+    if (res.status !== "ok") return;
+    expect(res.flight.source).toBe("fallback");
+    expect(res.flight.tour_name).toBe("EU Field 0 to EU Field 6");
+    expect(res.flight.overview).toMatch(/-leg VFR tour/);
+    expect(res.flight.legs.every((l) => l.note === undefined)).toBe(true);
+  });
+
+  it("never marks a non-tour flight with a tour name or notes", async () => {
+    const m = mockClient([ok(0, { tour_name: "Sneaky", leg_notes: ["x"] })]);
+    const res = await generateFlight(brief(), { index, client: m.client });
+    expect(res.status).toBe("ok");
+    if (res.status !== "ok") return;
+    expect(res.flight.tour_name).toBeUndefined();
+    expect(res.flight.legs[0]!.note).toBeUndefined();
+  });
+
+  it("refuses with a tour-worded reason when no chain reaches the tour floor", async () => {
+    // 4 airports cap the walk at 3 legs — under TOUR_MIN_LEGS, so no tour.
+    const res = await generateFlight(tourBrief(), { index });
+    expect(res.status).toBe("no_flight");
+    if (res.status !== "no_flight") return;
+    expect(res.reason).toMatch(/tour/i);
   });
 });
 

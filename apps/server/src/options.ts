@@ -3,6 +3,7 @@ import { distanceBand } from "./lib/blockTime.js";
 import { briefSchema } from "./schema.js";
 import {
   TIME_BAND_MINUTES,
+  TOUR_LEG_COUNT,
   type AircraftCategory,
   type TimeBand,
 } from "./types.js";
@@ -78,9 +79,18 @@ function buildMaxLegs(): Record<AircraftCategory, Record<TimeBand, number>> {
  * time×aircraft viability matrix, and the max viable leg count per cell. Pure and
  * cheap — recomputed per call from the same constants the generator uses, so the
  * UI and the engine can't drift.
+ *
+ * `tourLegs` is the target chain length of tour mode, for the Legs dial's label.
+ * Tour viability needs no matrix of its own: a tour leg is a single-hop band, so
+ * the option is viable exactly where `viability` is true.
  */
 export function flightOptions() {
-  return { dials, viability: buildViability(), maxLegs: buildMaxLegs() };
+  return {
+    dials,
+    viability: buildViability(),
+    maxLegs: buildMaxLegs(),
+    tourLegs: TOUR_LEG_COUNT,
+  };
 }
 
 export type FlightOptions = ReturnType<typeof flightOptions>;

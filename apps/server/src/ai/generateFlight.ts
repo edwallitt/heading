@@ -51,6 +51,10 @@ interface Choice {
   overview: string;
   why_this: string;
   waypoints: string[];
+  /** Tour title from the model; "" → enrich templates one (tour briefs only). */
+  tourName: string;
+  /** Per-leg one-liners from the model, clamped to the chain in `enrich`. */
+  legNotes: string[];
   source: "llm" | "fallback";
 }
 
@@ -83,8 +87,10 @@ export async function generateFlight(
       status: "no_flight",
       reason:
         constraints.distanceBand === null
-          ? `Time budget is too small for ${brief.legCount} ${brief.legCount === 1 ? "leg" : "legs"} — the aircraft's overhead consumes it.`
-          : unreachableReason(constraints, brief.legCount),
+          ? brief.tour
+            ? "Time per leg is too small for a tour — the aircraft's overhead consumes each leg's budget."
+            : `Time budget is too small for ${brief.legCount} ${brief.legCount === 1 ? "leg" : "legs"} — the aircraft's overhead consumes it.`
+          : unreachableReason(constraints, brief),
     };
   }
 
@@ -139,9 +145,14 @@ export async function generateFlight(
  */
 function unreachableReason(
   c: ReturnType<typeof resolveBrief>,
-  legCount: number,
+  brief: Brief,
 ): string {
   const { originIdent: from, destinationIdent: to } = c;
+  if (brief.tour) {
+    const anchor = from ? ` from ${from}` : to ? ` ending at ${to}` : "";
+    return `No tour could be chained${anchor} on this brief — try more time per leg, a different aircraft, or a wider region.`;
+  }
+  const legCount = brief.legCount;
   if (from && to) {
     return `No ${legCount}-leg route from ${from} to ${to} fits — there's no stop along the way inside the per-leg range. Try a single hop, or more time.`;
   }
@@ -301,6 +312,8 @@ async function chooseWithLlm(
         overview: parsed.overview.trim(),
         why_this: parsed.why_this.trim(),
         waypoints: parsed.waypoints ?? [],
+        tourName: parsed.tour_name?.trim() ?? "",
+        legNotes: (parsed.leg_notes ?? []).map((n) => n.trim()),
         source: "llm",
       };
     } catch (err) {
@@ -348,6 +361,8 @@ function fallbackChoice(chains: CandidateChain[]): Choice {
     overview: "",
     why_this: "",
     waypoints: [],
+    tourName: "",
+    legNotes: [],
     source: "fallback",
   };
 }
@@ -381,11 +396,16 @@ function enrich(
       ? assignWaypoints(choice.waypoints, chainLegs, navaids)
       : chainLegs.map(() => []);
 
+  // Per-leg tour notes, clamped to the actual legs: extras dropped, gaps left
+  // noteless. Model prose is decoration here — never worth failing a flight over.
+  const notes = brief.tour ? choice.legNotes.slice(0, chainLegs.length) : [];
+
   const legs: FlightLeg[] = chainLegs.map((leg, i) => {
     const o = leg.origin;
     const d = leg.destination;
     const distNm = Math.round(greatCircleNm(o, d));
     const track = initialBearingDeg(o, d);
+    const note = notes[i];
     return {
       from_icao: o.ident,
       to_icao: d.ident,
@@ -397,6 +417,8 @@ function enrich(
       to_lon: d.lon,
       dist_nm: distNm,
       cruise_level: cruiseLevelFor(rules, aircraft, distNm, track),
+      block_min: Math.round(estBlockMin(distNm, aircraft)),
+      ...(note ? { note } : {}),
       waypoints: waypointsByLeg[i] ?? [],
     };
   });
@@ -411,8 +433,15 @@ function enrich(
     choice.source === "fallback"
       ? singleLeg
         ? `A ${totalNm} NM ${rules} hop from ${legs[0]!.from_name} (${legs[0]!.from_icao}) to ${legs[0]!.to_name} (${legs[0]!.to_icao}).`
-        : `A ${legs.length}-leg ${rules} trip — ${route} — ${totalNm} NM in total.`
+        : `A ${legs.length}-leg ${rules} ${brief.tour ? "tour" : "trip"} — ${route} — ${totalNm} NM in total.`
       : choice.overview;
+
+  // Tour title: the model's, or an honest endpoint-derived template ("Oban to
+  // Sumburgh") when the model gave none / the fallback picked.
+  const tourName = brief.tour
+    ? choice.tourName ||
+      `${legs[0]!.from_name} to ${legs[legs.length - 1]!.to_name}`
+    : undefined;
   const why_this =
     choice.source === "fallback"
       ? `Best ranked match for a ${brief.timeBand} ${brief.aircraft.replace("_", " ")} brief in ${brief.region.replace("_", " ")}.`
@@ -443,6 +472,7 @@ function enrich(
     rules,
     overview,
     why_this,
+    ...(tourName ? { tour_name: tourName } : {}),
     legs,
     relaxed,
     source: choice.source,

@@ -19,6 +19,10 @@ struct FlightOptions: Codable, Hashable {
     let viability: [String: [String: Bool]]
     /// aircraft rawValue → timeBand rawValue → max legs that fit
     let maxLegs: [String: [String: Int]]
+    /// Target chain length of tour mode. Optional so options cached from a
+    /// pre-tours server still decode — the Tour pill simply hides until a fresh
+    /// fetch delivers the field.
+    let tourLegs: Int?
 
     // MARK: Narrowing helpers (mirror BriefBuilder.tsx)
 

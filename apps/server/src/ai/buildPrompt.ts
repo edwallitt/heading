@@ -34,9 +34,10 @@ You are given a numbered list of REAL, pre-validated trips. Each trip is one or 
 5. A trip may list "notable:" hooks — short facts about a famous or dramatic stop (its approach, setting, or claim to fame). When you pick such a trip, weave the hook naturally into the overview. Never invent these; use only what is listed.
 6. Live METAR weather may be listed per trip and per airport. Factor it into your pick — for a VFR brief strongly prefer trips whose stops are VFR or MVFR — and you may weave the listed conditions (wind, visibility, ceiling) into the overview. Never invent weather that is not listed.
 7. For an IFR jet brief, every stop is pre-screened for jet operations (paved runway at or above the aircraft minimum, and airline-service airports with published instrument procedures — ILS/RNAV approaches, SIDs and STARs). Among the candidates, prefer stops with longer runways and larger, better-equipped airports; the runway length listed per stop is its longest paved runway.
+8. A TOUR brief asks for a whole multi-session itinerary, not one sitting. When the brief says it is a tour, ALSO return "tour_name" — a short, evocative title for the trip (2–5 words, like a route someone would name: "Highlands & Islands", not a sentence) — and "leg_notes": exactly one short line per leg of the trip you picked, in fly order (what makes that hop worth flying: the approach, the crossing, the terrain). Write the overview as the arc of the journey from first stop to last. Omit both fields for non-tour briefs.
 
 Return JSON ONLY — no prose, no markdown, no code fences — matching exactly:
-{"choiceIndex": <number>, "overview": <string>, "why_this": <string>, "waypoints": <string[] | omitted>}
+{"choiceIndex": <number>, "overview": <string>, "why_this": <string>, "waypoints": <string[] | omitted>, "tour_name": <string, tours only>, "leg_notes": <string[], tours only>}
 
 If a soft constraint was relaxed, word the overview honestly (e.g. note that the requested vibe could not be matched).`;
 
@@ -153,8 +154,18 @@ export function buildPrompt(input: BuildPromptInput): {
     ? `Your previous response was rejected: ${previousError}. Return valid JSON matching the schema, with pairIndex in range.`
     : "";
 
-  const legPhrase =
-    brief.legCount === 1 ? "single-leg" : `${brief.legCount}-leg`;
+  const legPhrase = brief.tour
+    ? "TOUR"
+    : brief.legCount === 1
+      ? "single-leg"
+      : `${brief.legCount}-leg`;
+
+  // Tours reinterpret the time dial: it sizes each leg, not the whole trip. The
+  // model needs that said plainly or it will read a 45-minute six-leg tour as
+  // an impossible brief.
+  const tourLine = brief.tour
+    ? `This is a TOUR: a multi-session itinerary of several legs, each about ${brief.timeBand.replace("_", " ")} long (the time dial is PER LEG, not a total). Return "tour_name" and one "leg_notes" entry per leg of the trip you pick, in fly order.`
+    : "";
 
   // The pilot pinned an endpoint: every candidate already honours it, so this
   // can't change the pick — it's here so the prose reads as a trip *out of* (or
@@ -174,6 +185,7 @@ export function buildPrompt(input: BuildPromptInput): {
     `Brief: a ${legPhrase} ${brief.timeBand} ${brief.aircraft.replace("_", " ")} trip in ` +
       `${brief.region.replace("_", " ")}, ${rules} rules, vibe: ${brief.vibe}` +
       `${VIBE_GLOSS[brief.vibe] ? ` (${VIBE_GLOSS[brief.vibe]})` : ""}.`,
+    tourLine,
     pinnedLine,
     `Aircraft profile: ${aircraft.simbrief_type}, cruise ${aircraft.cruise_tas} kt, ` +
       `ceiling ${aircraft.ceiling_ft} ft, min runway ${aircraft.min_rwy_ft} ft` +

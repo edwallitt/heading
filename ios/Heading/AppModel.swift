@@ -22,9 +22,17 @@ final class AppModel {
     /// the server — the builder still works, but the panel is showing stale data.
     var isOffline = false
 
+    /// The local dispatch log, newest first — every flight this device generated.
+    var history: [FlightRecord] = []
+    /// Drives the log sheet. On the model rather than the view so a card pushed
+    /// inside the sheet can close it before starting a dispatch — the dispatch
+    /// overlay lives on the root screen, behind the sheet.
+    var showHistory = false
+
     private var lastBrief: Brief?
     private var recent: [String] = [] // anti-repeat, most-recent last, cap 20
     private let recentCap = 20
+    private let historyCap = 20
 
     enum Connection: Equatable {
         case loading
@@ -44,9 +52,14 @@ final class AppModel {
         self.config = config
         recent = LocalStore.loadRecent()
         options = LocalStore.loadOptions()
+        history = LocalStore.loadHistory()
     }
 
     var isDispatching: Bool { phase == .dispatching }
+
+    /// True once something has been dispatched this session, so "generate again"
+    /// has a brief to re-run. Drives the Mac menu item's enabled state.
+    var canRepeat: Bool { lastBrief != nil }
 
     // MARK: Connection / options
 
@@ -124,6 +137,8 @@ final class AppModel {
         draft.aircraft = aircraft
         draft.timeBand = time
         draft.legCount = legCount
+        // A surprise is one sitting, never a whole itinerary — tour is a choice.
+        draft.tour = false
         draft.region = region
         draft.rules = rules
         draft.vibe = vibe
@@ -153,6 +168,7 @@ final class AppModel {
             switch try await client.generate(brief) {
             case .ok(let flight):
                 remember(flight.endpoints)
+                log(flight)
                 phase = .idle
                 self.flight = flight
             case .noFlight(let reason):
@@ -182,5 +198,35 @@ final class AppModel {
         flight = nil
         if case .noFlight = phase { phase = .idle }
         if case .error = phase { phase = .idle }
+    }
+
+    // MARK: Dispatch log
+
+    /// Record a freshly dispatched flight at the head of the log.
+    ///
+    /// Only flights *this device dispatched* are logged — a flight opened from a
+    /// shared permalink is someone else's, and logging it would re-add itself
+    /// every time the link was opened.
+    private func log(_ flight: Flight) {
+        history = Array(([FlightRecord(flight: flight)] + history).prefix(historyCap))
+        LocalStore.saveHistory(history)
+    }
+
+    /// Re-run the brief a logged flight was dispatched from. Not `again()`: by
+    /// the time you scroll back through the log, `lastBrief` is a different trip.
+    func againFrom(_ record: FlightRecord) async {
+        var brief = record.flight.brief
+        brief.excludeRecent = recent.isEmpty ? nil : Array(recent.suffix(recentCap))
+        await run(brief)
+    }
+
+    func forget(_ id: String) {
+        history.removeAll { $0.id == id }
+        LocalStore.saveHistory(history)
+    }
+
+    func clearHistory() {
+        history = []
+        LocalStore.saveHistory(history)
     }
 }

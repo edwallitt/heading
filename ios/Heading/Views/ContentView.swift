@@ -1,8 +1,12 @@
 import SwiftUI
 
-/// Root screen. Frames the brief builder over the dusk backdrop, drives the
-/// dispatch overlay, and pushes the result card. Handles the connection states
-/// (loading, needs-token, error) up front.
+#if os(iOS)
+
+/// Root screen on iPhone and iPad. Frames the brief builder over the dusk
+/// backdrop, drives the dispatch overlay, and pushes the result card. Handles
+/// the connection states (loading, needs-token, error) up front.
+///
+/// The Mac has its own shell — see `Views/macOS/MacRootView.swift`.
 struct ContentView: View {
     @Environment(AppModel.self) private var model
     @State private var showSettings = false
@@ -15,7 +19,7 @@ struct ContentView: View {
 
                 switch model.connection {
                 case .loading:
-                    connecting
+                    ConnectingView()
                 case .needsToken(let reason):
                     ConnectPrompt(reason: reason) { showSettings = true }
                 case .error(let message):
@@ -27,7 +31,7 @@ struct ContentView: View {
                 }
 
                 if model.isDispatching {
-                    dispatchOverlay
+                    DispatchOverlay()
                 }
 
                 switch model.phase {
@@ -44,14 +48,21 @@ struct ContentView: View {
                 }
             }
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .trailingAction) {
+                    Button { model.showHistory = true } label: {
+                        Image(systemName: "clock.arrow.circlepath")
+                    }
+                    .tint(model.history.isEmpty ? Theme.faint : Theme.muted)
+                    .disabled(model.history.isEmpty)
+                }
+                ToolbarItem(placement: .trailingAction) {
                     Button { showSettings = true } label: {
                         Image(systemName: "gearshape")
                     }
                     .tint(Theme.muted)
                 }
             }
-            .toolbarBackground(.hidden, for: .navigationBar)
+            .transparentNavigationBar()
             .navigationDestination(item: $model.flight) { flight in
                 ResultView(flight: flight)
                     .background(DuskBackground())
@@ -59,137 +70,14 @@ struct ContentView: View {
             .sheet(isPresented: $showSettings) {
                 SettingsView()
             }
+            .sheet(isPresented: $model.showHistory) {
+                HistoryView()
+            }
         }
         .task {
             if model.options == nil { await model.loadOptions() }
         }
     }
-
-    private var connecting: some View {
-        VStack(spacing: 14) {
-            ProgressView().tint(Theme.accent)
-            Text("Warming up the panel…")
-                .font(.callout)
-                .foregroundStyle(Theme.muted)
-        }
-    }
-
-    private var dispatchOverlay: some View {
-        ZStack {
-            Color.black.opacity(0.55).ignoresSafeArea()
-            DispatchingView()
-        }
-        .transition(.opacity)
-    }
 }
 
-// MARK: - Connection states
-
-private struct ConnectPrompt: View {
-    let reason: String?
-    let onConnect: () -> Void
-
-    var body: some View {
-        ContentUnavailableView {
-            Label("Connect to Heading", systemImage: "lock.rotation")
-        } description: {
-            Text(reason ?? "Enter the shared access token to start dispatching flights.")
-        } actions: {
-            Button("Enter token", action: onConnect)
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.accent)
-        }
-    }
-}
-
-private struct ConnectionError: View {
-    let message: String
-    let onRetry: () -> Void
-
-    var body: some View {
-        ContentUnavailableView {
-            Label("Can't reach the server", systemImage: "wifi.exclamationmark")
-        } description: {
-            Text(message)
-        } actions: {
-            Button("Try again", action: onRetry)
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.accent)
-        }
-    }
-}
-
-// MARK: - Result-phase panels
-
-private struct NoFlightPanel: View {
-    let reason: String
-    let onSurprise: () -> Void
-    let onDismiss: () -> Void
-
-    var body: some View {
-        PhaseSheet(onDismiss: onDismiss) {
-            VStack(spacing: 14) {
-                Image(systemName: "airplane.circle")
-                    .font(.largeTitle)
-                    .foregroundStyle(Theme.muted)
-                Text("No flight matched")
-                    .font(.headline).foregroundStyle(Theme.chalk)
-                Text(reason)
-                    .font(.callout)
-                    .foregroundStyle(Theme.muted)
-                    .multilineTextAlignment(.center)
-                Text("Try loosening a dial, or let the dispatcher pick.")
-                    .font(.caption)
-                    .foregroundStyle(Theme.faint)
-                Button {
-                    onSurprise()
-                } label: {
-                    Label("Surprise me", systemImage: "sparkles")
-                }
-                .buttonStyle(CourseButtonStyle(prominent: true))
-            }
-        }
-    }
-}
-
-private struct ErrorPanel: View {
-    let message: String
-    let onRetry: () -> Void
-    let onDismiss: () -> Void
-
-    var body: some View {
-        PhaseSheet(onDismiss: onDismiss) {
-            VStack(spacing: 14) {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.largeTitle)
-                    .foregroundStyle(Color(hex: 0xE6B450))
-                Text("Dispatch failed")
-                    .font(.headline).foregroundStyle(Theme.chalk)
-                Text(message)
-                    .font(.callout)
-                    .foregroundStyle(Theme.muted)
-                    .multilineTextAlignment(.center)
-                Button("Try again", action: onRetry)
-                    .buttonStyle(CourseButtonStyle(prominent: true))
-            }
-        }
-    }
-}
-
-/// A dimmed modal container for the transient result-phase panels.
-private struct PhaseSheet<Content: View>: View {
-    let onDismiss: () -> Void
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        ZStack {
-            Color.black.opacity(0.6).ignoresSafeArea()
-                .onTapGesture(perform: onDismiss)
-            Panel {
-                content.padding(4)
-            }
-            .padding(28)
-        }
-        .transition(.opacity)
-    }
-}
+#endif

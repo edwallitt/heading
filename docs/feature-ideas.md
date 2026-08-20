@@ -172,6 +172,80 @@ flights flown, NM covered, countries visited, airports lit up on a personal
 map. Pairs perfectly with journey mode (#8) to make the whole thing feel like
 a career instead of a slot machine.
 
+The storage layer this needs now exists — see #18.
+
+---
+
+## From the August 2026 review (web + iOS)
+
+### 18. Local dispatch log ✅ *(shipped August 2026)*
+
+Neither client could get back to the previous flight, yet every `Flight` is
+already self-contained and serialisable — that's exactly what the permalink
+encodes. Now the last 20 dispatches persist locally on both clients, and
+opening one re-renders the whole card from storage: no server call, no Opus
+spend, works offline.
+
+Shipped as `apps/web/src/history.ts` (+ `components/FlightHistory.tsx`) and
+`ios/Heading/Models/FlightRecord.swift` (+ `Views/HistoryView.swift`, with
+`LocalStore` gaining `saveHistory`/`loadHistory`).
+
+Decisions worth keeping:
+
+- **Only flights this device dispatched are logged.** A flight opened from a
+  shared permalink is someone else's — and logging it would re-add itself on
+  every reload of the link.
+- **The `.pln` is kept**, unlike in the permalink codec. There's no URL length
+  to respect locally, ~2 KB × 20 is nothing, and it means a flight pulled out of
+  the log can still be downloaded. The card's existing
+  "the .pln isn't carried in shared links" footnote stays correctly hidden.
+- **Records carry their own id**, not the route. `Flight.id` on iOS *is* the
+  route chain, so two dispatches of the same route would collide in `ForEach`
+  and in navigation.
+- **"Generate again" from a logged card re-runs that card's own brief**
+  (`Flight.brief` is a verbatim echo of the input — `generateFlight.ts:439`),
+  not whatever was dispatched last. On iOS the log sheet closes first, because
+  the dispatch overlay lives on the root screen.
+
+The July items remain open and unchanged: #4, #5, #7, #9, #10, #12, #13.
+
+### 19. Generated tours ✅ *(shipped August 2026)*
+
+Grew out of the "tour packs" idea, deliberately reshaped from hand-curated
+packs to **generated itineraries**: pick *Tour* on the legs dial and the time
+dial re-reads as **per leg** ("45 min" = every hop is ~45 minutes); one
+dispatch returns a named ~6-leg open chain with an overview, a one-line note
+per leg, and per-leg distance/block/cruise. No per-leg progress tracking, no
+authored pack catalogue — a tour is a document, and the dispatch log keeps it.
+
+Decisions worth keeping:
+
+- **`Brief.tour` is a flag, not a leg count.** `resolveBrief` maps it to
+  `distanceBand(minutes, aircraft, 1)` (the single-hop band, never divided)
+  and `legCount = TOUR_LEG_COUNT` (6). `legCount` is ignored while set.
+- **Best-effort length, floor of `TOUR_MIN_LEGS` (4)** — `extendChain` keeps a
+  partial chain when the pool dries up, and ranking prefers fuller chains;
+  below the floor it's a refusal, not a "tour". A pinned arrival disables the
+  best-effort path (a short chain wouldn't end on the named field).
+- **Model extras are decoration, never fatal.** `tour_name`/`leg_notes` are
+  optional in the output schema; `enrich` clamps notes to the real leg count
+  and templates a missing name from the endpoints ("Oban to Sumburgh") — an
+  imperfect reply can't cost the flight.
+- **`FlightLeg.block_min` is optional** only because flights stored before it
+  existed (permalinks, history) lack it; every fresh leg carries it.
+- **Tour viability needs no new matrix** — a tour leg is a single-hop band, so
+  the option is viable exactly where `viability[aircraft][time]` already is;
+  the `maxLegs` cap deliberately doesn't apply.
+- **Surprise-me never picks tour** — a surprise is one sitting; a six-leg
+  Opus dispatch is a choice.
+- **iOS/macOS parity shipped in the same release.** `Brief.tour` is `Bool?`
+  omitted-when-nil on the wire; `FlightOptions.tourLegs` is optional so cached
+  pre-tours options still decode (the Tour pill hides until a fresh fetch);
+  `tour_name`/`note`/`block_min` are optional so stored history and permalinks
+  from older builds keep decoding. Verified by compiling the app's own model
+  files against a real server tour JSON (decode → re-encode → decode, plus a
+  stripped "legacy" payload).
+
 ---
 
 ## Small bug ✅ *(fixed July 2026)*

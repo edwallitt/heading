@@ -17,6 +17,11 @@ export const modelOutputSchema = z.object({
   overview: z.string().min(1),
   why_this: z.string().min(1),
   waypoints: z.array(z.string().min(1)).max(12).optional(),
+  // Tour briefs only: a short title and one note per leg of the picked trip.
+  // Lenient by design — `enrich` clamps the notes to the actual leg count and
+  // templates a missing name, so imperfect extras never cost the whole reply.
+  tour_name: z.string().min(1).max(80).optional(),
+  leg_notes: z.array(z.string().min(1).max(200)).max(10).optional(),
 });
 
 export type ModelOutput = z.infer<typeof modelOutputSchema>;

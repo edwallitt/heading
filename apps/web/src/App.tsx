@@ -2,9 +2,17 @@ import { Navigation } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { BriefBuilder, type Draft, type LegCount } from "./components/BriefBuilder.js";
 import { Dispatching } from "./components/Dispatching.js";
+import { FlightHistory } from "./components/FlightHistory.js";
 import { ErrorPanel, NoFlightPanel } from "./components/Panels.js";
 import { ResultCard } from "./components/ResultCard.js";
 import { friendlyError } from "./errors.js";
+import {
+  clearHistory,
+  loadHistory,
+  recordFlight,
+  removeFlight,
+  type FlightRecord,
+} from "./history.js";
 import { clearPermalink, readPermalink } from "./permalink.js";
 import type { Brief, Flight, FlightOptions } from "./trpc.js";
 import { trpc } from "./trpc.js";
@@ -14,6 +22,7 @@ const INITIAL_DRAFT: Draft = {
   rules: "any",
   vibe: "any",
   legCount: 1,
+  tour: false,
 };
 
 const RECENT_CAP = 20; // recent airport idents to avoid repeating
@@ -32,7 +41,7 @@ function randomBrief({
   dials,
   viability,
   maxLegs,
-}: FlightOptions): Brief & { legCount: LegCount } {
+}: FlightOptions): Brief & { legCount: LegCount; tour: boolean } {
   const aircraft = pick(dials.aircraft);
   const timeBand = pick(dials.timeBand.filter((tb) => viability[aircraft][tb]));
   const cap = maxLegs[aircraft][timeBand] || 1;
@@ -44,6 +53,8 @@ function randomBrief({
     rules: pick(dials.rules),
     vibe: pick(dials.vibe),
     legCount,
+    // A surprise is one sitting, never a whole itinerary — tours are a choice.
+    tour: false,
   };
 }
 
@@ -53,8 +64,12 @@ export function App() {
 
   const [draft, setDraft] = useState<Draft>(INITIAL_DRAFT);
   const [shared, setShared] = useState<Flight | null>(() => readPermalink());
+  const [records, setRecords] = useState<FlightRecord[]>(() => loadHistory());
+  /** A past dispatch pulled out of the log; outranks the live result on screen. */
+  const [viewing, setViewing] = useState<FlightRecord | null>(null);
   const submitted = useRef<Brief | null>(null);
   const recent = useRef<string[]>([]);
+  const resultRef = useRef<HTMLDivElement>(null);
 
   // Seed anti-repeat + "generate again" from a pasted permalink, once.
   useEffect(() => {
@@ -69,12 +84,14 @@ export function App() {
   function runBrief(brief: Brief) {
     submitted.current = brief;
     setShared(null);
+    setViewing(null);
     clearPermalink();
     generate.mutate(
       { ...brief, excludeRecent: recent.current.slice(-RECENT_CAP) },
       {
         onSuccess: (res) => {
           if (res.status !== "ok") return;
+          setRecords(recordFlight(res.flight));
           const ids = flightEndpoints(res.flight.legs);
           if (ids.length === 0) return;
           recent.current = [
@@ -95,6 +112,7 @@ export function App() {
       rules: draft.rules,
       vibe: draft.vibe,
       legCount: draft.legCount,
+      tour: draft.tour,
       // Only the idents travel; the draft keeps the names for the field labels.
       origin: draft.origin?.ident,
       destination: draft.destination?.ident,
@@ -103,6 +121,24 @@ export function App() {
 
   function again() {
     if (submitted.current) runBrief(submitted.current);
+  }
+
+  /** Show a logged flight, and bring the card back into view above the log. */
+  function openRecord(record: FlightRecord) {
+    setViewing(record);
+    requestAnimationFrame(() =>
+      resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
+    );
+  }
+
+  function forgetRecord(id: string) {
+    setRecords(removeFlight(id));
+    if (viewing?.id === id) setViewing(null);
+  }
+
+  function forgetAll() {
+    setRecords(clearHistory());
+    setViewing(null);
   }
 
   function surprise() {
@@ -115,6 +151,11 @@ export function App() {
   }
 
   const live = generate.data;
+  const liveFlight = live?.status === "ok" ? live.flight : null;
+  // What the card shows, in precedence order: a flight the pilot opened from the
+  // log, the live dispatch, then a pasted permalink. Opening a log entry has to
+  // outrank the live result — otherwise the last dispatch would pin the card.
+  const displayed = viewing?.flight ?? liveFlight ?? shared;
 
   return (
     <main className="mx-auto flex min-h-screen max-w-deck flex-col gap-8 px-4 py-10 sm:py-16">
@@ -155,13 +196,28 @@ export function App() {
         <Dispatching />
       ) : generate.isError ? (
         <ErrorPanel message={friendlyError(generate.error)} onRetry={again} retrying={false} />
-      ) : live?.status === "no_flight" ? (
+      ) : !viewing && live?.status === "no_flight" ? (
         <NoFlightPanel reason={live.reason} onSurprise={surprise} />
-      ) : live?.status === "ok" ? (
-        <ResultCard flight={live.flight} onAgain={again} isShared={false} />
-      ) : shared ? (
-        <ResultCard flight={shared} onAgain={again} isShared />
+      ) : displayed ? (
+        <div ref={resultRef}>
+          <ResultCard
+            flight={displayed}
+            // A card opened from the log regenerates its OWN brief — by then
+            // `submitted` is whatever was dispatched last, which is a different
+            // flight entirely.
+            onAgain={viewing ? () => runBrief(viewing.flight.brief) : again}
+            isShared={displayed !== liveFlight}
+          />
+        </div>
       ) : null}
+
+      <FlightHistory
+        records={records}
+        activeId={viewing?.id}
+        onOpen={openRecord}
+        onRemove={forgetRecord}
+        onClear={forgetAll}
+      />
 
       <footer className="mt-auto pt-4">
         <p className="text-center text-xs text-mute/60">

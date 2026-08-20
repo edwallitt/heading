@@ -1,6 +1,7 @@
 import { getAircraft, type AircraftProfile } from "../data/aircraft.js";
 import {
   TIME_BAND_MINUTES,
+  TOUR_LEG_COUNT,
   type Brief,
   type DistanceBand,
   type Region,
@@ -19,8 +20,13 @@ export interface ResolvedConstraints {
   aircraft: AircraftProfile;
   /** Per-leg reachable distance band (the total budget divided across legs). */
   distanceBand: DistanceBand | null;
-  /** How many legs the trip should have (1–3). */
+  /** How many legs the trip should have (1–3; TOUR_LEG_COUNT for a tour). */
   legCount: number;
+  /**
+   * Tour mode: the band above is the FULL time band per leg (never divided),
+   * and the chain builder accepts best-effort chains down to TOUR_MIN_LEGS.
+   */
+  tour: boolean;
   minRunwayFt: number;
   /** Count only paved runways toward the runway minimum. */
   pavedRwyOnly: boolean;
@@ -49,8 +55,11 @@ export function resolveBrief(brief: Brief): ResolvedConstraints {
     aircraft,
     // Per-leg band: the seed leg and every extension leg share the same band, so
     // a multi-leg chain fits the total budget instead of N full-budget legs.
-    distanceBand: distanceBand(minutes, aircraft, brief.legCount),
-    legCount: brief.legCount,
+    // A tour inverts that: the time dial sizes each leg, so the band is the
+    // single-hop band and the chain is simply longer.
+    distanceBand: distanceBand(minutes, aircraft, brief.tour ? 1 : brief.legCount),
+    legCount: brief.tour ? TOUR_LEG_COUNT : brief.legCount,
+    tour: brief.tour ?? false,
     minRunwayFt: aircraft.min_rwy_ft,
     pavedRwyOnly: aircraft.paved_rwy_only,
     ifrCapableOnly: aircraft.ifr_capable_only,

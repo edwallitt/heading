@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { buildAirportIndex } from "../data/airportIndex.js";
-import type { Airport, Brief, Region, VibeTag } from "../types.js";
+import {
+  TOUR_LEG_COUNT,
+  TOUR_MIN_LEGS,
+  type Airport,
+  type Brief,
+  type Region,
+  type VibeTag,
+} from "../types.js";
 import { candidateChains, candidatePairs } from "./candidatePairs.js";
 
 /**
@@ -642,5 +649,52 @@ describe("both endpoints pinned", () => {
       index,
     );
     expect(chains).toEqual([]);
+  });
+});
+
+describe("candidateChains tour mode", () => {
+  it("builds a full TOUR_LEG_COUNT-leg chain, each leg in the single-hop band", () => {
+    // 8 airports ~100 NM apart: a 45-min turboprop tour walks the line for the
+    // full 6 legs (7 stops), every hop inside the ~89–120 NM single-hop band.
+    const index = buildAirportIndex(line("EU", "europe", 8));
+    const { chains, relaxed } = candidateChains(brief({ tour: true }), index);
+    expect(relaxed).toEqual([]);
+    expect(chains.length).toBeGreaterThan(0);
+    const top = chains[0]!;
+    expect(top.legs).toHaveLength(TOUR_LEG_COUNT);
+    expect(new Set(top.airports.map((a) => a.ident)).size).toBe(TOUR_LEG_COUNT + 1);
+    for (const leg of top.legs) {
+      expect(leg.distanceNm).toBeGreaterThan(80);
+      expect(leg.distanceNm).toBeLessThan(125);
+    }
+  });
+
+  it("accepts a best-effort shorter chain when the pool runs dry", () => {
+    // 6 airports cap the walk at 5 legs — short of the target but ≥ TOUR_MIN_LEGS.
+    const index = buildAirportIndex(line("EU", "europe", 6));
+    const { chains } = candidateChains(brief({ tour: true }), index);
+    expect(chains.length).toBeGreaterThan(0);
+    expect(chains[0]!.legs).toHaveLength(5);
+  });
+
+  it("refuses a chain shorter than TOUR_MIN_LEGS rather than calling it a tour", () => {
+    // 4 airports allow at most 3 legs — below the tour floor, so no chains.
+    const index = buildAirportIndex(line("EU", "europe", 4));
+    const { chains } = candidateChains(brief({ tour: true }), index);
+    expect(TOUR_MIN_LEGS).toBeGreaterThan(3); // the premise of this fixture
+    expect(chains).toEqual([]);
+  });
+
+  it("a tour with a pinned arrival ends on the named field at full length", () => {
+    const index = buildAirportIndex(line("EU", "europe", 8));
+    const { chains } = candidateChains(
+      brief({ tour: true, destination: "EU0" }),
+      index,
+    );
+    expect(chains.length).toBeGreaterThan(0);
+    for (const chain of chains) {
+      expect(chain.airports[chain.airports.length - 1]!.ident).toBe("EU0");
+      expect(chain.legs).toHaveLength(TOUR_LEG_COUNT);
+    }
   });
 });
