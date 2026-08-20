@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clearHistory,
   loadHistory,
@@ -105,6 +105,34 @@ describe("history", () => {
     ]);
     expect(clearHistory()).toEqual([]);
     expect(loadHistory()).toEqual([]);
+  });
+
+  describe("disabled storage (private mode / blocked cookies)", () => {
+    // History is a convenience, never a blocker: every storage failure —
+    // read, write, or remove — must degrade to "no history", not a throw.
+    afterEach(() => vi.restoreAllMocks());
+
+    it("loads as empty when reading storage throws", () => {
+      vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+        throw new Error("denied");
+      });
+      expect(loadHistory()).toEqual([]);
+    });
+
+    it("still returns the new record when writing storage throws", () => {
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+        throw new Error("quota");
+      });
+      const records = recordFlight(makeFlight());
+      expect(records).toHaveLength(1); // caller gets the record; storage is best-effort
+    });
+
+    it("clears to empty even when removing the key throws", () => {
+      vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+        throw new Error("denied");
+      });
+      expect(clearHistory()).toEqual([]);
+    });
   });
 
   it("describes ages coarsely", () => {
