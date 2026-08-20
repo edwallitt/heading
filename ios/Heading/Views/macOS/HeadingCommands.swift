@@ -30,6 +30,11 @@ struct HeadingCommands: Commands {
             }
             .keyboardShortcut("s")
             .disabled(displayed?.plan == nil)
+
+            Button("Save Tour Log…") {
+                if let log = displayed?.tourLog { PlanSaver.save(log, as: .tourLog) }
+            }
+            .disabled(displayed?.tourLog == nil)
         }
 
         CommandMenu("Dispatch") {

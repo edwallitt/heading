@@ -124,6 +124,10 @@ struct Flight: Codable, Hashable, Identifiable {
     let simbrief_url: String?
     var pln: String?
     var pln_filename: String?
+    /// Tour-log Markdown (tour flights only) — a downloadable checklist for
+    /// tracking the tour across sessions. `var` so the permalink can slim it.
+    var tour_md: String?
+    var tour_md_filename: String?
 
     /// Stable identity for navigation — the route chain.
     var id: String {

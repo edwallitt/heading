@@ -24,11 +24,13 @@ function fromBase64Url(encoded: string): string {
   return new TextDecoder().decode(bytes);
 }
 
-/** Drop the heavy, recomputable export artifacts before sharing. */
+/** Drop the heavy export artifacts before sharing — the URL is the budget. */
 function slim(flight: Flight): Flight {
   const copy: Flight = { ...flight };
   delete copy.pln;
   delete copy.pln_filename;
+  delete copy.tour_md;
+  delete copy.tour_md_filename;
   return copy;
 }
 

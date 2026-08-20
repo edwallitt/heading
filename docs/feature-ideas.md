@@ -238,6 +238,14 @@ Decisions worth keeping:
   the `maxLegs` cap deliberately doesn't apply.
 - **Surprise-me never picks tour** — a surprise is one sitting; a six-leg
   Opus dispatch is a choice.
+- **Tour log export (added days later).** `export/markdown.ts` builds a
+  Markdown checklist per tour — one `- [ ]` per leg (that's the progress
+  tracking: it lives in the user's file, not the app), notes, per-stop
+  runway/frequency table. Attached by `withExports` as `Flight.tour_md` +
+  `tour_md_filename` (slugified tour name); stripped from permalinks like the
+  `.pln` (URL length), kept in the dispatch log. Live weather deliberately
+  omitted — legs are flown days apart, and a stale METAR stated as fact would
+  break the "card can't lie" rule.
 - **iOS/macOS parity shipped in the same release.** `Brief.tour` is `Bool?`
   omitted-when-nil on the wire; `FlightOptions.tourLegs` is optional so cached
   pre-tours options still decode (the Tour pill hides until a fresh fetch);

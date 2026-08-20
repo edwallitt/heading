@@ -11,10 +11,11 @@ struct ResultView: View {
     var record: FlightRecord?
 
     #if os(iOS)
-    /// The .pln written to a temp file once (for VFR), so it isn't rewritten on
-    /// every render. macOS writes straight to a chosen location instead — see
-    /// `PlanSaver`.
+    /// The .pln and tour log written to temp files once, so they aren't
+    /// rewritten on every render. macOS writes straight to a chosen location
+    /// instead — see `PlanSaver`.
     @State private var plnFileURL: URL?
+    @State private var tourLogFileURL: URL?
     #endif
     /// Flips true on appear to fire a one-shot success haptic as the flight lands.
     @State private var landed = false
@@ -59,12 +60,21 @@ struct ResultView: View {
         // empty title here would blank it.
         .navigationTitle("")
         .inlineNavigationTitle()
-        .task { if plnFileURL == nil { plnFileURL = makePlnFile() } }
+        .task {
+            if plnFileURL == nil, flight.isVFR, let pln = flight.pln, let name = flight.pln_filename {
+                plnFileURL = makeTempFile(name: name, contents: pln)
+            }
+            if tourLogFileURL == nil, let md = flight.tour_md, let name = flight.tour_md_filename {
+                tourLogFileURL = makeTempFile(name: name, contents: md)
+            }
+        }
         #else
         // Hand the menu bar what it needs to export or share *this* card.
         .focusedSceneValue(\.displayedFlight, DisplayedFlight(
             planFilename: flight.isVFR ? flight.pln_filename : nil,
             planContents: flight.isVFR ? flight.pln : nil,
+            tourLogFilename: flight.tour_md_filename,
+            tourLogContents: flight.tour_md,
             shareLink: Permalink.build(flight: flight, origin: model.config.origin)
         ))
         #endif
@@ -298,6 +308,13 @@ struct ResultView: View {
                 }
                 .buttonStyle(CourseButtonStyle(prominent: false))
             }
+            if let tourLogFileURL {
+                ShareLink(item: tourLogFileURL) {
+                    Label("Save tour log (.md)", systemImage: "checklist")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(CourseButtonStyle(prominent: false))
+            }
             #else
             // MSFS 2024 doesn't run on macOS, so the .pln has to travel to the
             // Windows box — a save panel pointed at iCloud Drive or a share
@@ -307,6 +324,18 @@ struct ResultView: View {
                     PlanSaver.save(SavablePlan(filename: name, contents: pln))
                 } label: {
                     Label("Save .pln…", systemImage: "doc.badge.arrow.up")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(CourseButtonStyle(prominent: false))
+            }
+            if let md = flight.tour_md, let name = flight.tour_md_filename {
+                Button {
+                    PlanSaver.save(
+                        SavablePlan(filename: name, contents: md),
+                        as: .tourLog
+                    )
+                } label: {
+                    Label("Save tour log (.md)…", systemImage: "checklist")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(CourseButtonStyle(prominent: false))
@@ -341,15 +370,15 @@ struct ResultView: View {
     }
 
     #if os(iOS)
-    /// Write the .pln to a temp file so it can be shared to Files/AirDrop.
+    /// Write an export (.pln, tour log) to a temp file so it can be shared to
+    /// Files/AirDrop.
     ///
     /// Called from `.task` on a fresh view instance, so a card re-opened from the
     /// log after the OS purged the temp directory simply writes it again.
-    private func makePlnFile() -> URL? {
-        guard let pln = flight.pln, let name = flight.pln_filename else { return nil }
+    private func makeTempFile(name: String, contents: String) -> URL? {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         do {
-            try pln.data(using: .utf8)?.write(to: url)
+            try contents.data(using: .utf8)?.write(to: url)
             return url
         } catch {
             return nil

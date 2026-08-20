@@ -371,4 +371,13 @@ export interface Flight {
   pln?: string;
   /** Suggested download filename for the .pln, e.g. "LSZG-LSZS.pln" (VFR only). */
   pln_filename?: string;
+  /**
+   * Tour-log Markdown (tour flights only): a downloadable checklist document —
+   * summary, one checkbox per leg with its note, per-stop field data — for
+   * keeping track of the tour across sim sessions. Stripped from permalinks
+   * (URL length), kept in the local dispatch log, like the .pln.
+   */
+  tour_md?: string;
+  /** Suggested download filename for the tour log, e.g. "highlands-islands.md". */
+  tour_md_filename?: string;
 }

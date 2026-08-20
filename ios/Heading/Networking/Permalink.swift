@@ -11,6 +11,8 @@ enum Permalink {
         var slim = flight
         slim.pln = nil
         slim.pln_filename = nil
+        slim.tour_md = nil
+        slim.tour_md_filename = nil
 
         let payload = Payload(v: version, f: slim)
         guard let json = try? JSONEncoder().encode(payload) else { return nil }

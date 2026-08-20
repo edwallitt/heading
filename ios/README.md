@@ -24,7 +24,9 @@ App Store.
   leg**: one dispatch returns a named ~6-leg itinerary (the server's `tourLegs`
   drives the pill and the copy) with a tour title on the card, a one-line note
   and block time per leg, and the total block in the readouts. Flown at your own
-  pace; the dispatch log keeps it like any flight.
+  pace; the dispatch log keeps it like any flight. **Save tour log (.md)**
+  exports the server-built Markdown checklist — share sheet on iOS, a save
+  panel (and a *File → Save Tour Log…* menu item) on the Mac.
 - **Optional departure and arrival** — searchable ICAO pickers over the server's
   baked airport set (`flight.searchAirports`), so the dial can't offer a field
   the engine doesn't know. Pin one end and the region/vibe dials narrow the

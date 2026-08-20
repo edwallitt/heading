@@ -1,4 +1,13 @@
-import { Check, Download, ExternalLink, Info, Link2, RotateCw, Sunset } from "lucide-react";
+import {
+  Check,
+  Download,
+  ExternalLink,
+  FileText,
+  Info,
+  Link2,
+  RotateCw,
+  Sunset,
+} from "lucide-react";
 import { Fragment, useEffect, useState } from "react";
 import { aircraftLabel } from "../dials.js";
 import { buildPermalink } from "../permalink.js";
@@ -90,17 +99,27 @@ function formatBlock(min: number): string {
   return m === 0 ? `${h} hr` : `${h}h ${m}m`;
 }
 
-function downloadPln(flight: Flight) {
-  if (!flight.pln || !flight.pln_filename) return;
-  const blob = new Blob([flight.pln], { type: "application/xml" });
+function downloadFile(filename: string, contents: string, type: string) {
+  const blob = new Blob([contents], { type });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = flight.pln_filename;
+  a.download = filename;
   document.body.appendChild(a);
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
+}
+
+function downloadPln(flight: Flight) {
+  if (!flight.pln || !flight.pln_filename) return;
+  downloadFile(flight.pln_filename, flight.pln, "application/xml");
+}
+
+/** The tour log: a Markdown checklist for tracking the tour across sessions. */
+function downloadTourLog(flight: Flight) {
+  if (!flight.tour_md || !flight.tour_md_filename) return;
+  downloadFile(flight.tour_md_filename, flight.tour_md, "text/markdown");
 }
 
 interface ResultCardProps {
@@ -123,6 +142,7 @@ export function ResultCard({ flight, onAgain, isShared }: ResultCardProps) {
     : [];
   const isVfr = flight.rules === "VFR";
   const canDownload = isVfr && Boolean(flight.pln && flight.pln_filename);
+  const canDownloadLog = Boolean(flight.tour_md && flight.tour_md_filename);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -359,6 +379,16 @@ export function ResultCard({ flight, onAgain, isShared }: ResultCardProps) {
                 Download .pln
               </Button>
             ) : null}
+            {canDownloadLog ? (
+              <Button
+                variant="secondary"
+                icon={<FileText size={16} />}
+                onClick={() => downloadTourLog(flight)}
+                className="flex-1"
+              >
+                Tour log (.md)
+              </Button>
+            ) : null}
             <Button
               variant="secondary"
               icon={copied ? <Check size={16} className="text-course" /> : <Link2 size={16} />}
@@ -369,6 +399,11 @@ export function ResultCard({ flight, onAgain, isShared }: ResultCardProps) {
             </Button>
           </div>
 
+          {isShared && flight.tour_name && !canDownloadLog ? (
+            <p className="text-xs leading-relaxed text-mute">
+              The tour log isn't carried in shared links — regenerate to download it.
+            </p>
+          ) : null}
           {!isVfr ? (
             <p className="text-xs leading-relaxed text-mute">
               IFR routing is built by SimBrief — open the dispatch above to file and download the plan.

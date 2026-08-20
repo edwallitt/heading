@@ -72,6 +72,10 @@ pipeline relaxes it rather than refusing a brief.
   one dispatch: a model-written tour name, an overview of the whole journey, and
   a note per leg, with all the usual weather/field/export enrichment. No progress
   tracking by design — a tour is a document; the dispatch log keeps it.
+- **Tour log (.md)** — every tour is downloadable as a Markdown checklist: the
+  summary, one tick-box per leg with its note and numbers, and a per-stop table
+  of runways and frequencies. Tick legs off in any Markdown editor as you fly
+  the tour across sessions. (Like the `.pln`, it isn't carried in shared links.)
 - **Hero result card** — the route (origin → destination, or the full chain), the
   briefing prose, the one-line *why*, cruise level, block time, rules and aircraft
   as instrument readouts.
