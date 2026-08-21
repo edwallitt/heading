@@ -34,6 +34,31 @@ export function ErrorPanel({
   );
 }
 
+/**
+ * The board before the first dispatch — an empty screen is an invitation to
+ * act, so it names the two ways to fly instead of showing nothing.
+ */
+export function EmptyBoard({ onSurprise }: { onSurprise: () => void }) {
+  return (
+    <section className="flex flex-col items-center gap-3 px-6 py-12 text-center">
+      <svg width="72" height="72" viewBox="0 0 120 120" aria-hidden="true" className="opacity-50">
+        <circle cx="60" cy="60" r="52" fill="none" stroke="#2A3742" strokeWidth="1.5" />
+        <circle cx="60" cy="60" r="40" fill="none" stroke="#2A3742" strokeWidth="1" strokeOpacity="0.6" />
+        <path d="M60 18 L66 60 L60 102 L54 60 Z" fill="#2A3742" />
+        <path d="M18 60 L60 54 L102 60 L60 66 Z" fill="#2A3742" />
+        <circle cx="60" cy="60" r="3.5" fill="#7A3056" />
+      </svg>
+      <span className="placard">Nothing on the board</span>
+      <p className="max-w-sm text-sm leading-relaxed text-mute">
+        Set the dials and generate — or let the dispatcher pick the whole brief.
+      </p>
+      <Button variant="ghost" icon={<Shuffle size={15} />} onClick={onSurprise}>
+        Surprise me
+      </Button>
+    </section>
+  );
+}
+
 /** A valid but empty outcome — the brief was too tight to fill. Guide, don't alarm. */
 export function NoFlightPanel({
   reason,

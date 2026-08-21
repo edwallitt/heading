@@ -306,6 +306,31 @@ Deliberately NOT done (yet): AI proposing ICAOs directly (feature idea — "AI
 proposes, math validates"), and the offline AI-expanded character dataset that
 would grow `notable.ts` into a real ranking signal.
 
+### 22. Design pass: six refinements to the dusk panel ✅ *(shipped August 2026)*
+
+From the design review (artifact: "Heading Design Pass"). All inside the
+existing glass-cockpit system — no new colours, no new faces:
+
+- **Dispatch strip** — a flight-progress strip pinned to the viewport bottom:
+  each dial fills a slot (dashes when unset), Generate lives on it. The
+  builder's own Generate button is gone; Surprise me stays in the panel.
+  Compact per-value labels (`COMPACT`/`VIBE_COMPACT` in `DispatchStrip.tsx`)
+  keep slots from truncating; region/rules/vibe slots hide below `sm`.
+- **Zulu clock** in the header (`ZuluClock` in `ui.tsx`) — every printed time
+  is Zulu; now the app shows what Zulu *is*.
+- **Stop-centric rows** — the separate Live-weather and Field-data chip
+  sections merged into one "Stops" row per airport (category + wind + runway
+  + radios); either half absent degrades quietly (no METAR station, or a
+  pre-facilities permalink).
+- **Empty board** (`EmptyBoard` in `Panels.tsx`) — compass rose + invitation
+  before the first dispatch.
+- **Route glyphs** in the dispatch log — 44×26 px polyline from each stored
+  flight's real leg coordinates; hollow origin, filled destination (the map
+  markers' vocabulary).
+- **Landing moment** — `animateCourse` in `RouteMap.tsx` draws the course
+  line origin→destination (~1.4 s ease-out) as the card arrives, by extending
+  the GeoJSON source per frame; skipped entirely under reduced motion.
+
 ## Small bug ✅ *(fixed July 2026)*
 
 `regenerating`/`retrying` were hardcoded to `false` in `apps/web/src/App.tsx`,

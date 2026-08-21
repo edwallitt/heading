@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 
 type Variant = "primary" | "secondary" | "ghost";
 
@@ -32,6 +32,30 @@ export function Button({
       {icon}
       {children}
     </button>
+  );
+}
+
+/**
+ * Live UTC readout for the header. Every time the app prints is Zulu (golden
+ * hour, METAR observations); this is what Zulu is *now*. Minute precision —
+ * the interval just keeps it honest across the minute boundary.
+ */
+export function ZuluClock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  const hh = String(now.getUTCHours()).padStart(2, "0");
+  const mm = String(now.getUTCMinutes()).padStart(2, "0");
+  return (
+    <span
+      className="rounded-lg border border-line bg-ink/70 px-2.5 py-1.5 font-instrument text-base font-semibold tabular-nums tracking-wide text-chalk"
+      aria-label={`Current UTC time ${hh}:${mm} Zulu`}
+    >
+      {hh}:{mm}
+      <span className="text-course">Z</span>
+    </span>
   );
 }
 

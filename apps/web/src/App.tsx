@@ -1,10 +1,12 @@
 import { Navigation } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { BriefBuilder, type Draft, type LegCount } from "./components/BriefBuilder.js";
+import { DispatchStrip } from "./components/DispatchStrip.js";
 import { Dispatching } from "./components/Dispatching.js";
 import { FlightHistory } from "./components/FlightHistory.js";
-import { ErrorPanel, NoFlightPanel } from "./components/Panels.js";
+import { EmptyBoard, ErrorPanel, NoFlightPanel } from "./components/Panels.js";
 import { ResultCard } from "./components/ResultCard.js";
+import { ZuluClock } from "./components/ui.js";
 import { friendlyError } from "./errors.js";
 import {
   clearHistory,
@@ -158,11 +160,14 @@ export function App() {
   const displayed = viewing?.flight ?? liveFlight ?? shared;
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-deck flex-col gap-8 px-4 py-10 sm:py-16">
+    <main className="mx-auto flex min-h-screen max-w-deck flex-col gap-8 px-4 pb-32 pt-10 sm:pt-16">
       <header>
-        <div className="flex items-center gap-2.5">
-          <Navigation size={22} className="text-course" fill="currentColor" strokeWidth={1} />
-          <h1 className="font-instrument text-2xl font-bold tracking-[0.28em] text-chalk">HEADING</h1>
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Navigation size={22} className="text-course" fill="currentColor" strokeWidth={1} />
+            <h1 className="font-instrument text-2xl font-bold tracking-[0.28em] text-chalk">HEADING</h1>
+          </div>
+          <ZuluClock />
         </div>
         <p className="mt-3 max-w-md text-sm leading-relaxed text-mute">
           Tell it what you've got — the time, the aircraft, the mood — and it dispatches a
@@ -185,7 +190,6 @@ export function App() {
           options={optionsQuery.data}
           draft={draft}
           onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
-          onGenerate={generateFromDraft}
           onSurprise={surprise}
           canGenerate={canGenerate}
           isPending={generate.isPending}
@@ -209,7 +213,9 @@ export function App() {
             isShared={displayed !== liveFlight}
           />
         </div>
-      ) : null}
+      ) : (
+        <EmptyBoard onSurprise={surprise} />
+      )}
 
       <FlightHistory
         records={records}
@@ -224,6 +230,15 @@ export function App() {
           Heading · a personal dispatcher for MSFS 2024
         </p>
       </footer>
+
+      {optionsQuery.data ? (
+        <DispatchStrip
+          draft={draft}
+          onGenerate={generateFromDraft}
+          canGenerate={canGenerate}
+          isPending={generate.isPending}
+        />
+      ) : null}
     </main>
   );
 }

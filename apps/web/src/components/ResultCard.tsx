@@ -276,57 +276,59 @@ export function ResultCard({ flight, onAgain, isShared }: ResultCardProps) {
           </Stat>
         </div>
 
-        {flight.weather?.length ? (
+        {flight.weather?.length || flight.facilities?.length ? (
           <div>
-            <div className="placard mb-2">Live weather</div>
-            <div className="flex flex-wrap gap-2">
-              {flight.weather.map((w) => {
-                const summary = weatherSummary(w);
+            <div className="placard mb-2">Stops</div>
+            <div className="divide-y divide-line overflow-hidden rounded-lg border border-line">
+              {stops.map((s, idx) => {
+                // One row per stop: live weather beside baked field data — the
+                // way a pilot briefs, instead of two sections listing every
+                // airport twice. Either half may be absent (no METAR station;
+                // a pre-facilities permalink) and the row degrades quietly.
+                const w = flight.weather?.find((x) => x.icao === s.icao);
+                const f = flight.facilities?.find((x) => x.icao === s.icao);
+                if (!w && !f) return null;
+                const summary = w ? weatherSummary(w) : "";
                 return (
                   <div
-                    key={w.icao}
-                    title={w.raw}
-                    className="flex items-center gap-2 rounded-md border border-line bg-panel-hi/40 px-3 py-2 text-xs"
+                    key={`${s.icao}-${idx}`}
+                    title={w?.raw}
+                    className="grid grid-cols-[4.5rem,1fr] gap-x-4 gap-y-1 px-3.5 py-2.5 text-xs"
                   >
-                    <span className="font-instrument text-sm tracking-wide text-chalk">
-                      {w.icao}
-                    </span>
-                    <span
-                      className={`rounded border px-1.5 py-0.5 font-instrument text-[10px] font-semibold tracking-wider ${CATEGORY_STYLE[w.category] ?? "border-line text-mute"}`}
-                    >
-                      {w.category}
-                    </span>
-                    {summary ? <span className="tabular-nums text-mute">{summary}</span> : null}
+                    <div className="min-w-0">
+                      <div className="font-instrument text-sm font-semibold tracking-wide text-chalk">
+                        {s.icao}
+                      </div>
+                      <div className="truncate text-[0.68rem] text-mute">{s.name}</div>
+                    </div>
+                    <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                      {w ? (
+                        <span className="flex items-baseline gap-2">
+                          <span
+                            className={`rounded border px-1.5 py-0.5 font-instrument text-[10px] font-semibold tracking-wider ${CATEGORY_STYLE[w.category] ?? "border-line text-mute"}`}
+                          >
+                            {w.category}
+                          </span>
+                          {summary ? (
+                            <span className="tabular-nums text-mute">{summary}</span>
+                          ) : null}
+                        </span>
+                      ) : null}
+                      {f ? (
+                        <span className="tabular-nums text-mute">{runwaySummary(f)}</span>
+                      ) : null}
+                      {f?.freqs.map((q) => (
+                        <span key={q.type} className="whitespace-nowrap text-mute">
+                          <span className="font-instrument text-[10px] font-semibold tracking-wider text-chalk/70">
+                            {q.type}
+                          </span>{" "}
+                          <span className="tabular-nums">{formatMhz(q.mhz)}</span>
+                        </span>
+                      ))}
+                    </div>
                   </div>
                 );
               })}
-            </div>
-          </div>
-        ) : null}
-
-        {flight.facilities?.length ? (
-          <div>
-            <div className="placard mb-2">Field data</div>
-            <div className="flex flex-wrap gap-2">
-              {flight.facilities.map((f) => (
-                <div
-                  key={f.icao}
-                  className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-line bg-panel-hi/40 px-3 py-2 text-xs"
-                >
-                  <span className="font-instrument text-sm tracking-wide text-chalk">
-                    {f.icao}
-                  </span>
-                  <span className="tabular-nums text-mute">{runwaySummary(f)}</span>
-                  {f.freqs.map((q) => (
-                    <span key={q.type} className="text-mute">
-                      <span className="font-instrument text-[10px] font-semibold tracking-wider text-chalk/70">
-                        {q.type}
-                      </span>{" "}
-                      <span className="tabular-nums">{formatMhz(q.mhz)}</span>
-                    </span>
-                  ))}
-                </div>
-              ))}
             </div>
           </div>
         ) : null}

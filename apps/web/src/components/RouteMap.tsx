@@ -128,10 +128,19 @@ export function RouteMap({ flight }: { flight: Flight }) {
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
     map.scrollZoom.disable(); // keep the card scrollable on touch
 
+    let cancelDraw: (() => void) | undefined;
+
     map.on("load", () => {
+      // The landing moment: the course line draws itself origin → destination
+      // as the card arrives. The source starts collapsed on the origin and the
+      // animation extends it; under reduced motion the full path renders at
+      // once (see `animateCourse`).
+      const initialPath: LngLat[] = reducedMotion
+        ? path
+        : [path[0]!, path[0]!];
       map.addSource("route", {
         type: "geojson",
-        data: { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: path } },
+        data: { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: initialPath } },
       });
       map.addLayer({
         id: "route-glow",
@@ -200,9 +209,14 @@ export function RouteMap({ flight }: { flight: Flight }) {
         animate: !reducedMotion,
         duration: reducedMotion ? 0 : 700,
       });
+
+      if (!reducedMotion) cancelDraw = animateCourse(map, path);
     });
 
-    return () => map.remove();
+    return () => {
+      cancelDraw?.();
+      map.remove();
+    };
   }, [flight]);
 
   const legs = flight.legs;
@@ -232,4 +246,61 @@ export function RouteMap({ flight }: { flight: Flight }) {
 
 function midpoint([lon1, lat1]: LngLat, [lon2, lat2]: LngLat): LngLat {
   return [(lon1 + lon2) / 2, (lat1 + lat2) / 2];
+}
+
+/**
+ * Draw the course line origin → destination over ~1.4 s (ease-out), by
+ * extending the "route" source's LineString a frame at a time along the
+ * path's cumulative length. Pure presentation — the final geometry is exactly
+ * `path`. Returns a cancel function; the caller skips this entirely under
+ * reduced motion.
+ */
+function animateCourse(map: maplibregl.Map, path: LngLat[]): () => void {
+  // Cumulative length in local-planar units — only the *pacing* uses this,
+  // so an equirectangular approximation is plenty.
+  const dist = (a: LngLat, b: LngLat): number => {
+    const k = Math.cos(((a[1] + b[1]) / 2) * (Math.PI / 180));
+    return Math.hypot((b[0] - a[0]) * k, b[1] - a[1]);
+  };
+  const cum: number[] = [0];
+  for (let i = 1; i < path.length; i++) cum.push(cum[i - 1]! + dist(path[i - 1]!, path[i]!));
+  const total = cum[cum.length - 1]!;
+  if (total === 0) return () => {};
+
+  const DURATION_MS = 1400;
+  const start = performance.now();
+  let raf = 0;
+
+  const frame = (now: number) => {
+    const t = Math.min(1, (now - start) / DURATION_MS);
+    const eased = 1 - (1 - t) ** 3;
+    const target = eased * total;
+
+    const coords: LngLat[] = [path[0]!];
+    for (let i = 1; i < path.length; i++) {
+      if (cum[i]! <= target) {
+        coords.push(path[i]!);
+        continue;
+      }
+      const span = cum[i]! - cum[i - 1]!;
+      const f = span === 0 ? 1 : (target - cum[i - 1]!) / span;
+      coords.push([
+        path[i - 1]![0] + (path[i]![0] - path[i - 1]![0]) * f,
+        path[i - 1]![1] + (path[i]![1] - path[i - 1]![1]) * f,
+      ]);
+      break;
+    }
+    if (coords.length === 1) coords.push(coords[0]!); // LineString needs two
+
+    const source = map.getSource("route") as maplibregl.GeoJSONSource | undefined;
+    source?.setData({
+      type: "Feature",
+      properties: {},
+      geometry: { type: "LineString", coordinates: t < 1 ? coords : path },
+    });
+    if (t < 1) raf = requestAnimationFrame(frame);
+  };
+
+  raf = requestAnimationFrame(frame);
+  return () => cancelAnimationFrame(raf);
 }

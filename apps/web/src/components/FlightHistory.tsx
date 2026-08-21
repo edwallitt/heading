@@ -15,6 +15,60 @@ function totalNm(flight: Flight): number {
   return Math.round(flight.legs.reduce((sum, l) => sum + l.dist_nm, 0));
 }
 
+/**
+ * A 44×26 px trace of the actual route, from the leg coordinates every stored
+ * flight already carries: hollow-ring origin, filled-magenta destination —
+ * the same vocabulary as the route map's markers. A one-hop dash, a dogleg
+ * and a six-leg tour read as different species before a single ICAO is read.
+ */
+function RouteGlyph({ flight }: { flight: Flight }) {
+  const legs = flight.legs;
+  const first = legs[0];
+  if (!first) return null;
+
+  const pts: [number, number][] = [
+    [first.from_lon, first.from_lat],
+    ...legs.map((l): [number, number] => [l.to_lon, l.to_lat]),
+  ];
+  // Local equirectangular projection: fine at route scale, and a glyph.
+  const meanLat = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+  const k = Math.cos((meanLat * Math.PI) / 180);
+  const xs = pts.map((p) => p[0] * k);
+  const ys = pts.map((p) => p[1]);
+  const minX = Math.min(...xs);
+  const minY = Math.min(...ys);
+  const spanX = Math.max(Math.max(...xs) - minX, 1e-6);
+  const spanY = Math.max(Math.max(...ys) - minY, 1e-6);
+  const W = 44;
+  const H = 26;
+  const PAD = 4;
+  const scale = Math.min((W - 2 * PAD) / spanX, (H - 2 * PAD) / spanY);
+  const ox = (W - scale * spanX) / 2;
+  const oy = (H - scale * spanY) / 2;
+  const toXY = (i: number): [number, number] => [
+    ox + (xs[i]! - minX) * scale,
+    H - (oy + (ys[i]! - minY) * scale), // north up
+  ];
+  const xy = pts.map((_, i) => toXY(i));
+  const [x0, y0] = xy[0]!;
+  const [x1, y1] = xy[xy.length - 1]!;
+
+  return (
+    <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden className="shrink-0">
+      <polyline
+        points={xy.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ")}
+        fill="none"
+        stroke="#EC5FA4"
+        strokeWidth={1.5}
+        strokeLinejoin="round"
+        opacity={0.9}
+      />
+      <circle cx={x0} cy={y0} r={2} fill="#0E1419" stroke="#8696A3" strokeWidth={1} />
+      <circle cx={x1} cy={y1} r={2} fill="#EC5FA4" />
+    </svg>
+  );
+}
+
 interface FlightHistoryProps {
   records: FlightRecord[];
   /** Id of the record currently on screen, if any — highlighted in the list. */
@@ -68,11 +122,12 @@ export function FlightHistory({
                 type="button"
                 onClick={() => onOpen(r)}
                 aria-current={active ? "true" : undefined}
-                className={`flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-5 py-3 text-left transition hover:bg-panel-hi/50 sm:px-7 ${
+                className={`flex min-w-0 flex-1 items-center gap-3 px-5 py-3 text-left transition hover:bg-panel-hi/50 sm:px-7 ${
                   active ? "bg-panel-hi/60" : ""
                 }`}
               >
-                <span className="min-w-0">
+                <RouteGlyph flight={r.flight} />
+                <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-baseline gap-x-1.5 font-instrument text-sm tracking-wide text-chalk">
                     {chain.map((icao, idx) => (
                       <span key={`${icao}-${idx}`}>

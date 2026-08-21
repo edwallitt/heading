@@ -1,4 +1,4 @@
-import { Plane, Shuffle } from "lucide-react";
+import { Shuffle } from "lucide-react";
 import {
   AIRCRAFT_OPTIONS,
   LEG_OPTIONS,
@@ -72,7 +72,6 @@ interface BriefBuilderProps {
   options: FlightOptions;
   draft: Draft;
   onChange: (patch: Partial<Draft>) => void;
-  onGenerate: () => void;
   onSurprise: () => void;
   canGenerate: boolean;
   isPending: boolean;
@@ -90,7 +89,6 @@ export function BriefBuilder({
   options,
   draft,
   onChange,
-  onGenerate,
   onSurprise,
   canGenerate,
   isPending,
@@ -220,16 +218,7 @@ export function BriefBuilder({
       </div>
 
       <div className="border-t border-line p-5 sm:p-7">
-        <Button
-          variant="primary"
-          onClick={onGenerate}
-          disabled={!canGenerate || isPending}
-          icon={<Plane size={17} strokeWidth={2.2} />}
-          className="w-full py-3 text-base"
-        >
-          {isPending ? "Dispatching…" : "Generate flight"}
-        </Button>
-        <div className="mt-3 flex items-center justify-between gap-3">
+        <div className="flex items-center justify-between gap-3">
           <Button
             variant="ghost"
             onClick={onSurprise}
@@ -240,7 +229,7 @@ export function BriefBuilder({
           </Button>
           <p className="text-right text-xs text-mute">
             {canGenerate
-              ? "Or let the dispatcher pick everything."
+              ? "Brief assembled — generate from the strip below."
               : "Pick a time and an aircraft — or let the dispatcher decide."}
           </p>
         </div>
