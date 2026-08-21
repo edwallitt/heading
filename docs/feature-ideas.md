@@ -256,6 +256,56 @@ Decisions worth keeping:
 
 ---
 
+### 20. Route-finding quality: variety, band fit, journey shape ✅ *(shipped August 2026)*
+
+Three ranking upgrades in `lib/candidatePairs.ts`, all soft (never filters, so
+the relaxation ladder and best-effort pool are untouched):
+
+- **Seeded variety.** `CandidatePairOptions.seed` — the router passes a fresh
+  random seed per request; the origin sample becomes a seeded shuffle and
+  ranking ties break by a stable FNV-1a jitter of (seed, idents) instead of
+  alphabetically. Same seed → same result; **no seed → the legacy
+  deterministic order** (tests and CLI harnesses unchanged). Fixes the same
+  brief always producing the same flight (and the alphabetical bias toward
+  `EK…` idents).
+- **Band-centre fit.** Distance ranking is now `|dist − band centre|`
+  (quantised to 0.1 NM — floating-point noise between genuinely-equal legs
+  must not decide order), replacing nearest-first, which systematically
+  undershot the time dial. Chains rank by total distance against
+  `legs × centre`.
+- **Chain geometry.** Hop choice adds a penalty (+1 each) for a hop that
+  reverses the arriving track by >90° and for one landing within half the
+  band floor of an earlier stop — tours press on instead of zigzagging.
+  Applied between anti-repeat and vibe, so freshness still wins.
+
+Smoke evidence (45-min small-prop coastal tour): four seeds → four different
+coherent coastal sweeps; legs moved from hugging the band floor (56–57 NM) to
+the centre (60–72 NM); the default tour reads Le Havre → La Rochelle in one
+southwest line.
+
+### 21. AI as taste authority: diverse slate + one-shot reroll ✅ *(shipped August 2026)*
+
+The math stays the *feasibility* authority; these widen the AI's *taste* role.
+
+- **Diverse slate.** The pipeline now builds 30 ranked chains and shows the
+  model a 12-chain portfolio (`diverseSlate` in `lib/candidatePairs.ts`):
+  top-ranked chain first (it stays the algorithmic fallback), then greedy
+  max-novelty — new countries outweigh capped origin separation, ties keep
+  rank. The prompt explicitly tells the model to prefer character over
+  convenience. Fixes "ten near-clones from one corner of the map".
+- **One-shot reroll.** The model may reply `{"reroll": true, "reason": …}`
+  ONCE to reject the whole slate: the server rebuilds the pool under a
+  different seed with every rejected airport demoted (soft, like anti-repeat),
+  and the next prompt says the reroll is spent. The reroll call is *replaced*,
+  not spent — a dispatch costs at most three model calls (1 reroll + 2 pick
+  attempts), and a reroll-looping model still lands on the algorithmic
+  fallback. Pool context (relaxed notes, weather) travels with whichever pool
+  the pick came from.
+
+Deliberately NOT done (yet): AI proposing ICAOs directly (feature idea — "AI
+proposes, math validates"), and the offline AI-expanded character dataset that
+would grow `notable.ts` into a real ranking signal.
+
 ## Small bug ✅ *(fixed July 2026)*
 
 `regenerating`/`retrying` were hardcoded to `false` in `apps/web/src/App.tsx`,

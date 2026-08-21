@@ -22,12 +22,17 @@ export interface BuildPromptInput {
   weather?: Map<string, AirportWeather>;
   /** On a retry, the validation error from the previous attempt. */
   previousError?: string;
+  /**
+   * True once the model's one-shot reroll is spent (this prompt shows the
+   * fresh slate, or the reroll came back empty) — the prompt must say so.
+   */
+  rerollUsed?: boolean;
 }
 
 const SYSTEM = `You are a flight dispatcher for a Microsoft Flight Simulator pilot.
 
-You are given a numbered list of REAL, pre-validated trips. Each trip is one or more legs; a multi-leg trip is an open chain (A→B→C) where you land at every stop. Your job:
-1. Pick the ONE trip that best fits the brief, BY ITS INDEX. You must not invent airports — only choose from the list.
+You are given a numbered list of REAL, pre-validated trips. Each trip is one or more legs; a multi-leg trip is an open chain (A→B→C) where you land at every stop. The list is deliberately diverse — different countries and corners of the search area — so there is a real choice to make. Your job:
+1. Pick the ONE trip that best fits the brief, BY ITS INDEX. You must not invent airports — only choose from the list. Within the brief, prefer CHARACTER over convenience: a storied or dramatic field, a striking setting, a route that makes a story beat an interchangeable pair that merely fits the numbers. Use what you know about the listed places.
 2. Write a short, evocative overview of the whole trip (80 words max). For a multi-leg trip, give a sense of the journey across its stops.
 3. Write a one-line reason it fits the brief.
 4. For a VFR trip you MAY suggest scenic waypoints — for any leg, including each leg of a multi-leg trip. Prefer navaid identifiers from the trip's "navaids:" list (each is pre-checked to sit near that trip's route); a decimal "lat,lon" string close to a leg's course also works. Give up to 4 per leg (12 total), as ONE flat list in fly order — each waypoint is matched to the leg it sits along automatically, and anything too far off course is dropped. Omit waypoints for IFR.
@@ -35,9 +40,11 @@ You are given a numbered list of REAL, pre-validated trips. Each trip is one or 
 6. Live METAR weather may be listed per trip and per airport. Factor it into your pick — for a VFR brief strongly prefer trips whose stops are VFR or MVFR — and you may weave the listed conditions (wind, visibility, ceiling) into the overview. Never invent weather that is not listed.
 7. For an IFR jet brief, every stop is pre-screened for jet operations (paved runway at or above the aircraft minimum, and airline-service airports with published instrument procedures — ILS/RNAV approaches, SIDs and STARs). Among the candidates, prefer stops with longer runways and larger, better-equipped airports; the runway length listed per stop is its longest paved runway.
 8. A TOUR brief asks for a whole multi-session itinerary, not one sitting. When the brief says it is a tour, ALSO return "tour_name" — a short, evocative title for the trip (2–5 words, like a route someone would name: "Highlands & Islands", not a sentence) — and "leg_notes": exactly one short line per leg of the trip you picked, in fly order (what makes that hop worth flying: the approach, the crossing, the terrain). Write the overview as the arc of the journey from first stop to last. Omit both fields for non-tour briefs.
+9. If — and ONLY if — every listed trip is genuinely dull or a poor fit for the brief, you may instead return {"reroll": true, "reason": <one short line>} to request a fresh set of candidates. You get at most ONE reroll per dispatch, and the prompt will say when it is spent. If anything on the list is worth flying, pick it — a decent trip now beats a gamble on the next draw.
 
 Return JSON ONLY — no prose, no markdown, no code fences — matching exactly:
 {"choiceIndex": <number>, "overview": <string>, "why_this": <string>, "waypoints": <string[] | omitted>, "tour_name": <string, tours only>, "leg_notes": <string[], tours only>}
+or, to reject the whole list (once): {"reroll": true, "reason": <string>}
 
 If a soft constraint was relaxed, word the overview honestly (e.g. note that the requested vibe could not be matched).`;
 
@@ -154,6 +161,10 @@ export function buildPrompt(input: BuildPromptInput): {
     ? `Your previous response was rejected: ${previousError}. Return valid JSON matching the schema, with pairIndex in range.`
     : "";
 
+  const rerollLine = input.rerollUsed
+    ? "Your reroll is spent — these are the final candidates. Pick a trip by its index; a further reroll will be rejected."
+    : "";
+
   const legPhrase = brief.tour
     ? "TOUR"
     : brief.legCount === 1
@@ -197,6 +208,7 @@ export function buildPrompt(input: BuildPromptInput): {
     chainLines,
     weatherLines ? `Live weather (latest METAR):\n${weatherLines}` : "",
     "",
+    rerollLine,
     retryLine,
   ]
     .filter((line) => line !== "")

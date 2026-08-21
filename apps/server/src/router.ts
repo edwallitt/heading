@@ -90,6 +90,9 @@ const flightRouter = router({
       client: createAnthropicClient(),
       weather: createAwcWeatherProvider(),
       excludeRecent,
+      // Fresh variety seed per request: the same dials stop producing the same
+      // flight. Constraints and validation are seed-independent.
+      seed: Math.floor(Math.random() * 0xffffffff),
     });
     // Attach Phase 3 export artifacts (SimBrief URL + VFR .pln) to a successful
     // flight. generateFlight's selection/validation logic is left untouched.

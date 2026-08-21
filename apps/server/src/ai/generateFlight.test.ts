@@ -135,6 +135,58 @@ describe("generateFlight — model output validation", () => {
   });
 });
 
+describe("generateFlight — diverse slate + reroll", () => {
+  // 20 airports → 19 valid pairs: more than the slate size, fewer than the
+  // pool limit, and all latitudes stay sane.
+  const wideIndex = buildAirportIndex(line("EU", "europe", 20));
+  const wideBrief = () => brief({ vibe: "any" });
+  const REROLL = JSON.stringify({ reroll: true, reason: "all dull" });
+  const slateSize = (user: string) => user.match(/^\[\d+\] /gm)?.length ?? 0;
+
+  it("shows the model a capped slate, not the whole pool", async () => {
+    const m = mockClient([ok(0)]);
+    const res = await generateFlight(wideBrief(), { index: wideIndex, client: m.client });
+    expect(res.status).toBe("ok");
+    expect(slateSize(m.inputs[0]!.user)).toBe(12);
+  });
+
+  it("honours one reroll: fresh candidates, reroll marked spent", async () => {
+    const m = mockClient([REROLL, ok(0)]);
+    const res = await generateFlight(wideBrief(), { index: wideIndex, client: m.client });
+
+    expect(res.status).toBe("ok");
+    if (res.status !== "ok") return;
+    expect(res.flight.source).toBe("llm");
+    expect(m.calls()).toBe(2);
+    // The second prompt carries a different slate (fresh seed + the rejected
+    // airports demoted) and says the reroll is spent.
+    expect(m.inputs[1]!.user).not.toBe(m.inputs[0]!.user);
+    expect(m.inputs[0]!.user).not.toMatch(/reroll is spent/);
+    expect(m.inputs[1]!.user).toMatch(/reroll is spent/);
+  });
+
+  it("rejects a second reroll but still lets the model pick", async () => {
+    const m = mockClient([REROLL, REROLL, ok(0)]);
+    const res = await generateFlight(wideBrief(), { index: wideIndex, client: m.client });
+
+    expect(res.status).toBe("ok");
+    if (res.status !== "ok") return;
+    expect(res.flight.source).toBe("llm");
+    expect(m.calls()).toBe(3); // reroll is replaced, not spent — 2 picks + 1 reroll
+    expect(m.inputs[2]!.user).toMatch(/reroll was already used/);
+  });
+
+  it("falls back algorithmically when the model never picks", async () => {
+    const m = mockClient([REROLL, REROLL, REROLL]);
+    const res = await generateFlight(wideBrief(), { index: wideIndex, client: m.client });
+
+    expect(res.status).toBe("ok");
+    if (res.status !== "ok") return;
+    expect(res.flight.source).toBe("fallback");
+    expect(m.calls()).toBe(3);
+  });
+});
+
 describe("generateFlight — tours", () => {
   // 8 airports ~100 NM apart: a 45-min turboprop tour walks the full 6 legs.
   const tourIndex = buildAirportIndex(line("EU", "europe", 8));

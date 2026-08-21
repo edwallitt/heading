@@ -7,7 +7,7 @@ import {
   type CandidatePair,
 } from "../types.js";
 import { estBlockMin } from "./blockTime.js";
-import { boundingBox, greatCircleNm } from "./geo.js";
+import { boundingBox, greatCircleNm, initialBearingDeg } from "./geo.js";
 import { resolveBrief, type ResolvedConstraints } from "./resolveBrief.js";
 
 export interface CandidatePairOptions {
@@ -24,6 +24,15 @@ export interface CandidatePairOptions {
    * the honest best-effort pool are unaffected. Empty = a byte-for-byte no-op.
    */
   excludeRecent: readonly string[];
+  /**
+   * Variety seed. When set, the origin sample is a seeded shuffle instead of
+   * the even-stride slice, and ranking ties break by a seeded jitter instead of
+   * alphabetical ident — so the same brief stops producing the same flight
+   * every time. Same seed → same result (reproducible); omitted → the fully
+   * deterministic legacy order (tests, CLI harnesses). Never changes WHICH
+   * candidates qualify — only how ties among them are ordered.
+   */
+  seed?: number;
 }
 
 const DEFAULTS: CandidatePairOptions = {
@@ -297,24 +306,39 @@ function buildChains(
   const minLegs = c.tour && !finalStop ? TOUR_MIN_LEGS : legCount;
   const chains: CandidateChain[] = [];
   for (const seed of seeds) {
-    const chain = extendChain(seed, c, index, legCount, minLegs, recent, finalStop);
+    const chain = extendChain(seed, c, index, legCount, minLegs, recent, opts.seed, finalStop);
     if (chain) chains.push(chain);
     if (chains.length >= opts.limit) break;
   }
 
   // Soft rank: fewer recently-shown airports first (anti-repeat, counted across
   // the whole chain — origins repeat hardest on single-leg regenerates), then
-  // fuller chains first (only tours vary in length), then vibe match desc,
-  // shorter total first, then idents for determinism. Empty recency list →
-  // every penalty 0 → identical order to before.
+  // fuller chains first (only tours vary in length), then vibe match desc, then
+  // total distance nearest the chain's own band-centre target (per-leg fit,
+  // scaled by its length — not merely "shortest"), seeded jitter, idents.
+  // Empty recency list and no seed → fully deterministic order.
+  // Quantised like bandFit, so equal-length chains of equal-fit legs stay tied.
+  const band = c.distanceBand;
+  const targetFit = (chain: CandidateChain): number =>
+    band
+      ? Math.round(
+          Math.abs(
+            chain.totalDistanceNm -
+              (chain.legs.length * (band.minNm + band.maxNm)) / 2,
+          ) * 10,
+        ) / 10
+      : chain.totalDistanceNm;
   const recencyPenalty = (chain: CandidateChain): number =>
     chain.airports.reduce((n, a) => n + (recent.has(a.ident) ? 1 : 0), 0);
+  const chainJitter = (chain: CandidateChain): number =>
+    jitter(opts.seed, chain.airports.map((a) => a.ident).join("|"));
   chains.sort(
     (a, b) =>
       recencyPenalty(a) - recencyPenalty(b) ||
       b.legs.length - a.legs.length ||
       b.vibeScore - a.vibeScore ||
-      a.totalDistanceNm - b.totalDistanceNm ||
+      targetFit(a) - targetFit(b) ||
+      chainJitter(a) - chainJitter(b) ||
       a.airports[0]!.ident.localeCompare(b.airports[0]!.ident) ||
       last(a.airports).ident.localeCompare(last(b.airports).ident),
   );
@@ -336,6 +360,7 @@ function extendChain(
   legCount: number,
   minLegs: number,
   recent: ReadonlySet<string>,
+  rngSeed: number | undefined,
   finalStop?: Airport,
 ): CandidateChain | null {
   const airports: Airport[] = [seed.origin, seed.destination];
@@ -346,13 +371,17 @@ function extendChain(
 
   while (airports.length < legCount + 1) {
     const from = airports[airports.length - 1]!;
+    const arrivedBy = legs[legs.length - 1]!;
     // The last hop of a both-ends-pinned trip must land on the pinned field.
     const forced = finalStop && airports.length === legCount ? finalStop : undefined;
     const next = forced
       ? forcedHop(from, forced, c, used)
-      : rankedDestinations(from, c, index, recent).find(
-          (d) => !used.has(d.destination.ident),
-        );
+      : rankedDestinations(from, c, index, {
+          recent,
+          seed: rngSeed,
+          prevTrackDeg: initialBearingDeg(arrivedBy.origin, arrivedBy.destination),
+          priorStops: airports.slice(0, -1),
+        }).find((d) => !used.has(d.destination.ident));
     if (!next) {
       if (!finalStop && legs.length >= minLegs) break; // good-enough tour
       return null; // this seed can't reach the requested length
@@ -392,12 +421,26 @@ function forcedHop(
   return { destination, distanceNm, vibeScore: vibeScore(c.vibeTags, from, destination) };
 }
 
+/**
+ * Chain-hop geometry, so the ranking can keep a growing chain shaped like a
+ * journey rather than a scribble. Both fields are optional: seed-pair callers
+ * (no chain yet) simply omit them.
+ */
+interface HopContext {
+  recent: ReadonlySet<string>;
+  seed?: number;
+  /** Track of the leg that arrived here (° true) — reversal reference. */
+  prevTrackDeg?: number;
+  /** Earlier stops of the chain; hops landing near one are demoted. */
+  priorStops?: readonly Airport[];
+}
+
 /** Reachable, constraint-passing destinations from a fixed origin, ranked. */
 function rankedDestinations(
   origin: Airport,
   c: ResolvedConstraints,
   index: AirportIndex,
-  recent: ReadonlySet<string> = new Set(),
+  ctx: HopContext = { recent: new Set() },
 ): { destination: Airport; distanceNm: number; vibeScore: number }[] {
   const band = c.distanceBand;
   if (!band) return [];
@@ -418,19 +461,135 @@ function rankedDestinations(
     out.push({ destination: d, distanceNm: dist, vibeScore: vibeScore(c.vibeTags, origin, d) });
   }
 
-  // Prefer fresh next hops (anti-repeat) before vibe/distance; empty set → no-op.
+  // Geometry penalty (soft, never a filter): +1 for a hop that flies back the
+  // way the chain came (>90° off the arriving track), +1 for one landing
+  // within half the band floor of an earlier stop. Keeps tours pressing on
+  // instead of zigzagging — but a penalised hop is still flyable when it's all
+  // that's left, so no new dead ends.
+  const nearPriorNm = band.minNm / 2;
+  const geometryPenalty = (d: Airport): number => {
+    let penalty = 0;
+    if (ctx.prevTrackDeg !== undefined) {
+      const track = initialBearingDeg(origin, d);
+      const turn = Math.abs(((track - ctx.prevTrackDeg + 540) % 360) - 180);
+      if (turn > 90) penalty += 1;
+    }
+    if (ctx.priorStops?.some((s) => greatCircleNm(d, s) < nearPriorNm)) penalty += 1;
+    return penalty;
+  };
+
+  // Fresh next hops first (anti-repeat), then journey-shaped ones, then vibe,
+  // then best band fit, seeded jitter, ident. Every optional signal degrades to
+  // 0, so a bare context reproduces the legacy order exactly.
   out.sort(
     (a, b) =>
-      Number(recent.has(a.destination.ident)) -
-        Number(recent.has(b.destination.ident)) ||
+      Number(ctx.recent.has(a.destination.ident)) -
+        Number(ctx.recent.has(b.destination.ident)) ||
+      geometryPenalty(a.destination) - geometryPenalty(b.destination) ||
       b.vibeScore - a.vibeScore ||
-      a.distanceNm - b.distanceNm ||
+      bandFit(a.distanceNm, band) - bandFit(b.distanceNm, band) ||
+      jitter(ctx.seed, a.destination.ident) - jitter(ctx.seed, b.destination.ident) ||
       a.destination.ident.localeCompare(b.destination.ident),
   );
   return out;
 }
 
 const last = <T>(arr: T[]): T => arr[arr.length - 1]!;
+
+/**
+ * Pick a geographically diverse slate from a ranked chain pool, for the model
+ * to choose among. The top-ranked chain always leads (it's also the
+ * algorithmic fallback), then greedy max-novelty selection: each round takes
+ * the chain adding the most unseen countries, breaking ties by origin
+ * separation from the slate so far (capped, so intra-country spread counts
+ * without dwarfing a new country), then by rank. Turns "the ten best-by-one-
+ * metric near-clones" into a portfolio the model's taste can actually act on.
+ * Deterministic for a given input order.
+ */
+export function diverseSlate(
+  chains: CandidateChain[],
+  size: number,
+): CandidateChain[] {
+  if (chains.length <= size) return [...chains];
+
+  const slate: CandidateChain[] = [chains[0]!];
+  const countries = new Set(chains[0]!.airports.map((a) => a.iso_country));
+  const rest = chains.slice(1);
+
+  while (slate.length < size && rest.length > 0) {
+    let bestIdx = 0;
+    let bestScore = -1;
+    for (let i = 0; i < rest.length; i++) {
+      const candidate = rest[i]!;
+      const newCountries = new Set(
+        candidate.airports.map((a) => a.iso_country).filter((x) => !countries.has(x)),
+      ).size;
+      const minSepNm = Math.min(
+        ...slate.map((s) => greatCircleNm(candidate.airports[0]!, s.airports[0]!)),
+      );
+      // A new country outweighs any separation; separation is capped so two
+      // new-country candidates rank by countries, then rank order (ties keep
+      // the earlier, higher-ranked chain via the strict `>`).
+      const score = newCountries * 1000 + Math.min(minSepNm, 500);
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+    const chosen = rest.splice(bestIdx, 1)[0]!;
+    for (const a of chosen.airports) countries.add(a.iso_country);
+    slate.push(chosen);
+  }
+  return slate;
+}
+
+/**
+ * Stable per-candidate tie-break jitter: a 32-bit FNV-1a hash of the candidate
+ * key mixed with the seed. A hash (not a PRNG stream) so the value depends only
+ * on (seed, key) — never on visit order — which keeps sorts consistent and the
+ * whole pipeline reproducible per seed. No seed → 0 for everything, so the
+ * jitter key vanishes and the legacy alphabetical tie-break decides.
+ */
+function jitter(seed: number | undefined, key: string): number {
+  if (seed === undefined) return 0;
+  let h = (2166136261 ^ seed) >>> 0;
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h;
+}
+
+/** Small deterministic PRNG (mulberry32) for the seeded origin shuffle. */
+function mulberry32(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Seeded Fisher–Yates sample: shuffle a copy, take the first `n`. */
+function seededSample<T>(arr: readonly T[], n: number, seed: number): T[] {
+  const out = [...arr];
+  const rng = mulberry32(seed);
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [out[i], out[j]] = [out[j]!, out[i]!];
+  }
+  return out.slice(0, n);
+}
+
+/** Distance from the band centre — the ranking's "how well does this leg fit
+ * the time dial" key. Nearer the centre beats merely shorter: sorting by raw
+ * distance systematically undershot the requested flying time. Quantised to
+ * 0.1 NM so floating-point noise between genuinely-equal legs can't decide the
+ * order — real ties must fall through to the jitter/ident keys. */
+function bandFit(distanceNm: number, band: { minNm: number; maxNm: number }): number {
+  return Math.round(Math.abs(distanceNm - (band.minNm + band.maxNm) / 2) * 10) / 10;
+}
 
 /**
  * Airport-level hard filter: runway length (paved-only for jets) and, for jet
@@ -458,14 +617,18 @@ function passesAirportFilter(a: Airport, c: ResolvedConstraints): boolean {
 function originCandidates(
   c: ResolvedConstraints,
   index: AirportIndex,
-  sampleSize: number,
+  opts: CandidatePairOptions,
 ): Airport[] {
   if (c.originIdent) {
     const fixed = index.byIdent(c.originIdent);
     return fixed && passesAirportFilter(fixed, c) ? [fixed] : [];
   }
   const pool = index.inRegion(c.region).filter((a) => passesAirportFilter(a, c));
-  return sample(pool, sampleSize);
+  // Seeded: a shuffled sample, so successive briefs draw different corners of
+  // the pool. Unseeded: the legacy even-stride slice (fully deterministic).
+  return opts.seed === undefined
+    ? sample(pool, opts.originSample)
+    : seededSample(pool, opts.originSample, opts.seed);
 }
 
 /** One pass of the hard-filter + distance-band + soft-rank pipeline. */
@@ -477,7 +640,7 @@ function runPipeline(
   const band = c.distanceBand;
   if (!band) return []; // empty band (budget ≤ overhead) → no candidates
 
-  const origins = originCandidates(c, index, opts.originSample);
+  const origins = originCandidates(c, index, opts);
 
   const recent = new Set(opts.excludeRecent);
   const pairs: CandidatePair[] = [];
@@ -515,16 +678,20 @@ function runPipeline(
   }
 
   // Soft rank: fewer recently-shown endpoints first (anti-repeat), then vibe
-  // match desc, then nearer first, then ident for determinism. Recency leads so
-  // fresh seeds get built into chains; with an empty list every penalty is 0 and
-  // the vibe/distance keys decide exactly as before.
+  // match desc, then best band fit (nearest the band CENTRE — honouring the
+  // time dial, not just "shortest in band"), then seeded jitter for variety,
+  // then ident for determinism. Recency leads so fresh seeds get built into
+  // chains; with an empty list and no seed the order is fully deterministic.
   const recencyPenalty = (p: CandidatePair): number =>
     (recent.has(p.origin.ident) ? 1 : 0) + (recent.has(p.destination.ident) ? 1 : 0);
+  const pairJitter = (p: CandidatePair): number =>
+    jitter(opts.seed, `${p.origin.ident}|${p.destination.ident}`);
   pairs.sort(
     (a, b) =>
       recencyPenalty(a) - recencyPenalty(b) ||
       b.vibeScore - a.vibeScore ||
-      a.distanceNm - b.distanceNm ||
+      bandFit(a.distanceNm, band) - bandFit(b.distanceNm, band) ||
+      pairJitter(a) - pairJitter(b) ||
       a.origin.ident.localeCompare(b.origin.ident) ||
       a.destination.ident.localeCompare(b.destination.ident),
   );

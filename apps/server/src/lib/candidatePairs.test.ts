@@ -8,7 +8,12 @@ import {
   type Region,
   type VibeTag,
 } from "../types.js";
-import { candidateChains, candidatePairs } from "./candidatePairs.js";
+import {
+  candidateChains,
+  candidatePairs,
+  diverseSlate,
+  type CandidateChain,
+} from "./candidatePairs.js";
 
 /**
  * A line of airports along a meridian, each ~100 NM apart (1° lat ≈ 60 NM).
@@ -649,6 +654,144 @@ describe("both endpoints pinned", () => {
       index,
     );
     expect(chains).toEqual([]);
+  });
+});
+
+describe("band-fit ranking", () => {
+  it("prefers the leg nearest the band centre over the merely shortest", () => {
+    // Turboprop @ 45 min band ≈ 89–120 NM (centre ≈ 104). A sits 95 NM from O,
+    // B 110 NM: |110−104| < |95−104|, so the 110 NM leg must rank first even
+    // though the old nearest-first sort would have picked 95.
+    const mk = (ident: string, lat: number): Airport => ({
+      ...line("XX", "europe", 1)[0]!,
+      ident,
+      name: ident,
+      lat,
+    });
+    const index = buildAirportIndex([
+      mk("OOOO", 50),
+      mk("AAAA", 50 + 95 / 60), // 95 NM north (and alphabetically first)
+      mk("BBBB", 50 + 110 / 60), // 110 NM north
+    ]);
+    // Only two pairs exist, so drop the relaxation threshold below them.
+    const { pairs, relaxed } = candidatePairs(brief({}), index, { threshold: 2 });
+    expect(relaxed).toEqual([]);
+    expect(pairs[0]!.distanceNm).toBeCloseTo(110, 0);
+  });
+});
+
+describe("seeded variety", () => {
+  // 8 equidistant airports → 7 identical-distance, vibe-less pairs: order is
+  // decided purely by the tie-break, which is exactly what the seed jitters.
+  const index = buildAirportIndex(line("EU", "europe", 8));
+  const order = (seed?: number) =>
+    candidatePairs(brief({}), index, seed === undefined ? {} : { seed }).pairs.map(
+      (p) => `${p.origin.ident}|${p.destination.ident}`,
+    );
+
+  it("is reproducible: the same seed gives the same order", () => {
+    expect(order(7)).toEqual(order(7));
+  });
+
+  it("different seeds order the ties differently", () => {
+    expect(order(1)).not.toEqual(order(2));
+    expect(order(1)).not.toEqual(order(undefined));
+  });
+
+  it("without a seed the legacy deterministic order is untouched", () => {
+    expect(order(undefined)).toEqual(order(undefined));
+    expect(order(undefined)[0]).toBe("EU0|EU1"); // alphabetical tie-break
+  });
+
+  it("never changes WHICH pairs qualify — only their order", () => {
+    // Canonicalise each pair (a shuffled origin sample can flip which end was
+    // met first, and with it the stored orientation) — the SET must be equal.
+    const canonical = (keys: string[]) =>
+      keys.map((k) => k.split("|").sort().join("|")).sort();
+    expect(canonical(order(1))).toEqual(canonical(order(undefined)));
+  });
+});
+
+describe("chain geometry", () => {
+  it("presses on rather than doubling back toward an earlier stop", () => {
+    // Turboprop @ 2 hr × 2 legs: per-leg band ≈ 142–192 NM (centre ≈ 167).
+    // The chain seeds A → M (166.5 NM north; A is alphabetically first, which
+    // is what orients the seed). From M the onward choices are T — 166.8 NM
+    // back south, landing 0.2 NM beside A, and the BEST band fit, so every
+    // non-geometry key prefers it — and Z, 167.6 NM onward north. Only the
+    // reversal + near-prior-stop penalties can point the chain at Z.
+    const mk = (ident: string, lat: number): Airport => ({
+      ...line("XX", "europe", 1)[0]!,
+      ident,
+      name: ident,
+      lat,
+    });
+    const index = buildAirportIndex([
+      mk("AAAA", 50),
+      mk("MMMM", 50 + 166.5 / 60),
+      mk("TTTT", 50 - 0.2 / 60), // the doubling-back trap beside A
+      mk("ZZZZ", 50 + (166.5 + 167.5) / 60), // onward
+    ]);
+    const { chains } = candidateChains(
+      brief({ legCount: 2, timeBand: "2hr" }),
+      index,
+    );
+    const fromA = chains.find((ch) => ch.airports[0]!.ident === "AAAA");
+    expect(fromA?.airports.map((a) => a.ident)).toEqual(["AAAA", "MMMM", "ZZZZ"]);
+  });
+});
+
+describe("diverseSlate", () => {
+  const mkChain = (
+    oIdent: string,
+    dIdent: string,
+    country: string,
+    lat: number,
+  ): CandidateChain => {
+    const mk = (ident: string, la: number): Airport => ({
+      ...line("XX", "europe", 1)[0]!,
+      ident,
+      name: ident,
+      iso_country: country,
+      lat: la,
+    });
+    const o = mk(oIdent, lat);
+    const d = mk(dIdent, lat + 100 / 60);
+    return {
+      airports: [o, d],
+      legs: [{ origin: o, destination: d, distanceNm: 100 }],
+      totalDistanceNm: 100,
+      vibeScore: 0,
+    };
+  };
+
+  // Ten near-clone chains in one country, one other-country chain at the very
+  // tail of the ranking.
+  const clones = Array.from({ length: 10 }, (_, i) =>
+    mkChain(`AA${i}`, `AB${i}`, "XX", 50 + i * 0.02),
+  );
+  const outlier = mkChain("ZZ0", "ZZ1", "YY", 62);
+  const ranked = [...clones, outlier];
+
+  it("keeps the top-ranked chain first (it is also the fallback)", () => {
+    expect(diverseSlate(ranked, 5)[0]).toBe(ranked[0]);
+  });
+
+  it("pulls the other-country chain into the slate past ten better-ranked clones", () => {
+    const slate = diverseSlate(ranked, 5);
+    expect(slate).toHaveLength(5);
+    expect(slate.map((c) => c.airports[0]!.ident)).toContain("ZZ0");
+    // It should be the very first diversification pick: a new country
+    // outweighs any separation between clones.
+    expect(slate[1]!.airports[0]!.ident).toBe("ZZ0");
+  });
+
+  it("returns the pool as-is when it already fits the slate", () => {
+    expect(diverseSlate(ranked, 20)).toEqual(ranked);
+  });
+
+  it("is deterministic for a given input order", () => {
+    expect(diverseSlate(ranked, 5)).toEqual(diverseSlate(ranked, 5));
   });
 });
 

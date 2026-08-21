@@ -1,8 +1,12 @@
 import type { AircraftProfile } from "../data/aircraft.js";
 import type { AirportIndex } from "../data/airportIndex.js";
-import { candidateChains, type CandidateChain } from "../lib/candidatePairs.js";
+import {
+  candidateChains,
+  diverseSlate,
+  type CandidateChain,
+} from "../lib/candidatePairs.js";
 import { estBlockMin } from "../lib/blockTime.js";
-import { greatCircleNm } from "../lib/geo.js";
+import { greatCircleNm, initialBearingDeg } from "../lib/geo.js";
 import { legalVfrAltitude } from "../lib/vfrAltitude.js";
 import { resolveBrief } from "../lib/resolveBrief.js";
 import { assignWaypoints, suggestNavaids } from "../lib/scenicWaypoints.js";
@@ -16,16 +20,20 @@ import type {
   Flight,
   FlightLeg,
   GoldenHour,
-  LatLon,
   Navaid,
   Rules,
 } from "../types.js";
 import { buildPrompt } from "./buildPrompt.js";
 import type { LlmClient } from "./client.js";
-import { modelOutputSchema } from "./schema.js";
+import { modelOutputSchema, type ModelPick } from "./schema.js";
 
 /** Number of model attempts before the algorithmic fallback fires. */
 const MAX_LLM_ATTEMPTS = 2;
+
+/** Candidates built and ranked before slate selection. */
+const POOL_LIMIT = 30;
+/** Diverse slate size actually shown to the model. */
+const SLATE_SIZE = 12;
 
 export type GenerateFlightResult =
   | { status: "ok"; flight: Flight }
@@ -38,12 +46,30 @@ export interface GenerateFlightDeps {
   client?: LlmClient;
   /** Anti-repeat exclusion list (Phase 5 wires the source). */
   excludeRecent?: string[];
+  /**
+   * Variety seed for the candidate pipeline (see CandidatePairOptions.seed).
+   * The router passes a fresh random one per request; omit for the fully
+   * deterministic legacy behaviour (tests, CLI harnesses).
+   */
+  seed?: number;
   /** Live-weather seam; omit to skip METAR enrichment entirely. */
   weather?: WeatherProvider;
   /** Clock for the golden-hour suggestion; injectable for deterministic tests. */
   now?: Date;
   /** Navaid set for scenic waypoints; defaults to the baked global dataset. */
   navaids?: readonly Navaid[];
+}
+
+/**
+ * One assembled candidate pool: the diverse slate the model chooses from
+ * (top-ranked chain first — it's also the algorithmic fallback), plus the
+ * pool-specific context that must travel with whichever chain gets picked.
+ */
+interface Pool {
+  chains: CandidateChain[];
+  relaxed: string[];
+  weather: Map<string, AirportWeather>;
+  navaidsByChain?: string[][];
 }
 
 interface Choice {
@@ -76,11 +102,20 @@ export async function generateFlight(
   const pinnedProblem = checkPinnedEndpoints(index, constraints);
   if (pinnedProblem) return { status: "no_flight", reason: pinnedProblem };
 
-  const { chains, relaxed } = candidateChains(brief, index, {
-    excludeRecent: deps.excludeRecent ?? [],
-  });
+  const navaids =
+    deps.navaids ?? (await import("../data/navaids.js")).allNavaids;
+  const excludeRecent = deps.excludeRecent ?? [];
 
-  if (chains.length === 0) {
+  const pool = await assemblePool(
+    brief,
+    index,
+    constraints,
+    deps,
+    navaids,
+    deps.seed,
+    [],
+  );
+  if (!pool) {
     // Should be rare (e.g. impossible budget, or a leg count too high to chain).
     // Never call the model.
     return {
@@ -94,34 +129,30 @@ export async function generateFlight(
     };
   }
 
-  const weather = await stationWeather(deps.weather, chains);
-  const ranked =
-    constraints.rules === "VFR" ? demoteBelowMinima(chains, weather) : chains;
+  // The model's one-shot escape hatch: a fresh pool under a different seed,
+  // with everything it just rejected demoted like recently-shown airports.
+  const requestReroll = (rejected: Pool): Promise<Pool | null> =>
+    assemblePool(
+      brief,
+      index,
+      constraints,
+      deps,
+      navaids,
+      (deps.seed ?? 0) + 1,
+      rejected.chains.flatMap((c) => c.airports.map((a) => a.ident)),
+    );
 
-  const navaids =
-    deps.navaids ?? (await import("../data/navaids.js")).allNavaids;
-  // Per-chain scenic navaid candidates for the prompt (VFR briefs only) —
-  // real, on-corridor idents the model can pick from instead of inventing.
-  const navaidsByChain =
-    constraints.rules === "VFR"
-      ? ranked.map((c) =>
-          suggestNavaids(c, navaids).map((n) => `${n.ident} (${n.type})`),
-        )
-      : undefined;
-
-  const choice = deps.client
+  const { choice, pool: finalPool } = deps.client
     ? await chooseWithLlm(
         brief,
-        ranked,
-        relaxed,
+        pool,
         constraints.aircraft,
         constraints.rules,
         deps.client,
-        deps.excludeRecent ?? [],
-        weather,
-        navaidsByChain,
+        excludeRecent,
+        requestReroll,
       )
-    : fallbackChoice(ranked);
+    : { choice: fallbackChoice(pool.chains), pool };
 
   return {
     status: "ok",
@@ -130,11 +161,56 @@ export async function generateFlight(
       constraints.aircraft,
       constraints.rules,
       choice,
-      relaxed,
-      weather,
+      finalPool.relaxed,
+      finalPool.weather,
       deps.now ?? new Date(),
       navaids,
     ),
+  };
+}
+
+/**
+ * Build one candidate pool end to end: ranked chains (a large pool), weather,
+ * VFR demotion, then the diverse slate the model will actually see, with its
+ * per-chain navaid suggestions. Null when nothing qualifies — the caller owns
+ * the wording of that refusal.
+ */
+async function assemblePool(
+  brief: Brief,
+  index: AirportIndex,
+  constraints: ReturnType<typeof resolveBrief>,
+  deps: GenerateFlightDeps,
+  navaids: readonly Navaid[],
+  seed: number | undefined,
+  extraExclude: string[],
+): Promise<Pool | null> {
+  const { chains, relaxed } = candidateChains(brief, index, {
+    excludeRecent: [...(deps.excludeRecent ?? []), ...extraExclude],
+    limit: POOL_LIMIT,
+    ...(seed !== undefined ? { seed } : {}),
+  });
+  if (chains.length === 0) return null;
+
+  const weather = await stationWeather(deps.weather, chains);
+  const ranked =
+    constraints.rules === "VFR" ? demoteBelowMinima(chains, weather) : chains;
+  const slate = diverseSlate(ranked, SLATE_SIZE);
+
+  // Per-chain scenic navaid candidates for the prompt (VFR briefs only) —
+  // real, on-corridor idents the model can pick from instead of inventing.
+  // Built for the slate, so indices align with what the model sees.
+  const navaidsByChain =
+    constraints.rules === "VFR"
+      ? slate.map((c) =>
+          suggestNavaids(c, navaids).map((n) => `${n.ident} (${n.type})`),
+        )
+      : undefined;
+
+  return {
+    chains: slate,
+    relaxed,
+    weather,
+    ...(navaidsByChain ? { navaidsByChain } : {}),
   };
 }
 
@@ -278,62 +354,105 @@ export function demoteBelowMinima(
   ];
 }
 
-/** Up to two model attempts; the second is fed the first's validation error. */
+/**
+ * Up to two model attempts (a validation failure feeds the error back), plus a
+ * one-shot reroll: the model may reject the whole slate once and get a fresh
+ * pool — the reroll call is replaced rather than spent, so a dispatch costs at
+ * most three model calls. The chosen chain's pool travels back with the choice
+ * (its relaxed notes and weather belong to the flight).
+ */
 async function chooseWithLlm(
   brief: Brief,
-  chains: CandidateChain[],
-  relaxed: string[],
+  pool: Pool,
   aircraft: AircraftProfile,
   rules: Rules,
   client: LlmClient,
   excludeRecent: string[],
-  weather: Map<string, AirportWeather>,
-  navaidsByChain?: string[][],
-): Promise<Choice> {
+  requestReroll: (rejected: Pool) => Promise<Pool | null>,
+): Promise<{ choice: Choice; pool: Pool }> {
   let previousError: string | undefined;
+  let rerollUsed = false;
+  let callsLeft = MAX_LLM_ATTEMPTS;
 
-  for (let attempt = 0; attempt < MAX_LLM_ATTEMPTS; attempt++) {
+  while (callsLeft > 0) {
+    callsLeft--;
     try {
       const { system, user } = buildPrompt({
         brief,
-        chains,
-        relaxed,
+        chains: pool.chains,
+        relaxed: pool.relaxed,
         aircraft,
         rules,
         excludeRecent,
-        navaidsByChain,
-        weather,
+        navaidsByChain: pool.navaidsByChain,
+        weather: pool.weather,
         previousError,
+        rerollUsed,
       });
       const raw = await client.complete({ system, user });
-      const parsed = parseModelOutput(raw, chains.length);
+      const parsed = parseModelOutput(raw, pool.chains.length, !rerollUsed);
+      if (parsed.kind === "reroll") {
+        rerollUsed = true;
+        callsLeft++; // replaced, not spent — the budget is for *picking*
+        const fresh = await requestReroll(pool);
+        if (fresh) {
+          pool = fresh;
+          previousError = undefined;
+        } else {
+          previousError =
+            "No fresh candidates were available — pick the best trip from the list by its index.";
+        }
+        continue;
+      }
+      const pick = parsed.pick;
       return {
-        chain: chains[parsed.choiceIndex]!,
-        overview: parsed.overview.trim(),
-        why_this: parsed.why_this.trim(),
-        waypoints: parsed.waypoints ?? [],
-        tourName: parsed.tour_name?.trim() ?? "",
-        legNotes: (parsed.leg_notes ?? []).map((n) => n.trim()),
-        source: "llm",
+        choice: {
+          chain: pool.chains[pick.choiceIndex]!,
+          overview: pick.overview.trim(),
+          why_this: pick.why_this.trim(),
+          waypoints: pick.waypoints ?? [],
+          tourName: pick.tour_name?.trim() ?? "",
+          legNotes: (pick.leg_notes ?? []).map((n) => n.trim()),
+          source: "llm",
+        },
+        pool,
       };
     } catch (err) {
       previousError = (err as Error).message;
     }
   }
 
-  // Both attempts failed → algorithmic fallback from the validated pool.
-  return fallbackChoice(chains);
+  // Every attempt failed → algorithmic fallback from the current pool.
+  return { choice: fallbackChoice(pool.chains), pool };
 }
 
-/** Parse + validate the model's JSON; throws on bad shape or out-of-range index. */
-function parseModelOutput(raw: string, choiceCount: number) {
+type ParsedReply = { kind: "reroll" } | { kind: "pick"; pick: ModelPick };
+
+/**
+ * Parse + validate the model's JSON; throws on bad shape, an out-of-range
+ * index, or a reroll after the one-shot budget is spent (the throw feeds the
+ * retry prompt, so the model is told to pick instead).
+ */
+function parseModelOutput(
+  raw: string,
+  choiceCount: number,
+  rerollAllowed: boolean,
+): ParsedReply {
   const parsed = modelOutputSchema.parse(JSON.parse(extractJson(raw)));
+  if ("reroll" in parsed) {
+    if (!rerollAllowed) {
+      throw new Error(
+        "The reroll was already used — pick a trip from the list by choiceIndex.",
+      );
+    }
+    return { kind: "reroll" };
+  }
   if (parsed.choiceIndex >= choiceCount) {
     throw new Error(
       `choiceIndex ${parsed.choiceIndex} is out of range (0..${choiceCount - 1}).`,
     );
   }
-  return parsed;
+  return { kind: "pick", pick: parsed };
 }
 
 /**
@@ -528,16 +647,3 @@ function cruiseLevelFor(
   return `FL${String(fl).padStart(3, "0")}`;
 }
 
-/** Initial great-circle track (degrees) from a to b. Phase-2 local geo helper. */
-function initialBearingDeg(a: LatLon, b: LatLon): number {
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const toDeg = (rad: number) => (rad * 180) / Math.PI;
-  const phi1 = toRad(a.lat);
-  const phi2 = toRad(b.lat);
-  const dLon = toRad(b.lon - a.lon);
-  const y = Math.sin(dLon) * Math.cos(phi2);
-  const x =
-    Math.cos(phi1) * Math.sin(phi2) -
-    Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLon);
-  return (toDeg(Math.atan2(y, x)) + 360) % 360;
-}

@@ -23,6 +23,23 @@ export function greatCircleNm(a: LatLon, b: LatLon): number {
 }
 
 /**
+ * Initial great-circle track (degrees true, 0–360) from `a` to `b`. North = 0,
+ * east = 90. Used for VFR cruise altitudes and the chain builder's
+ * reversal penalty.
+ */
+export function initialBearingDeg(a: LatLon, b: LatLon): number {
+  const toDeg = (rad: number): number => (rad * 180) / Math.PI;
+  const phi1 = toRad(a.lat);
+  const phi2 = toRad(b.lat);
+  const dLon = toRad(b.lon - a.lon);
+  const y = Math.sin(dLon) * Math.cos(phi2);
+  const x =
+    Math.cos(phi1) * Math.sin(phi2) -
+    Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLon);
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
+}
+
+/**
  * Shortest distance from point `p` to the great-circle-ish segment `a`–`b`, in
  * nautical miles. Planar approximation in a local nm frame centred on `p`
  * (longitude scaled by cos(lat), 60 NM per degree): exact enough (<0.1%) at the
