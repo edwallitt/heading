@@ -1,3 +1,5 @@
+import { SEGMENT } from "./ui.js";
+
 export interface DialItem<V extends string> {
   value: V;
   label: string;
@@ -47,8 +49,8 @@ export function SegmentedDial<V extends string>({
                   disabled
                     ? "cursor-not-allowed border-line/60 text-mute/45"
                     : selected
-                      ? "border-course bg-course/[0.08] text-chalk shadow-course"
-                      : "border-line bg-panel text-mute hover:border-mute hover:text-chalk",
+                      ? SEGMENT.selected
+                      : SEGMENT.idle,
                 ].join(" ")}
               >
                 <span
@@ -58,7 +60,7 @@ export function SegmentedDial<V extends string>({
                     disabled
                       ? "bg-line"
                       : selected
-                        ? "bg-course shadow-[0_0_8px_1px_rgba(236,95,164,0.8)]"
+                        ? SEGMENT.dotLit
                         : "bg-line group-hover:bg-mute",
                   ].join(" ")}
                 />

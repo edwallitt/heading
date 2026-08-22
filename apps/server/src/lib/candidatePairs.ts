@@ -5,6 +5,7 @@ import {
   type Airport,
   type Brief,
   type CandidatePair,
+  type RelaxationStep,
 } from "../types.js";
 import { estBlockMin } from "./blockTime.js";
 import { boundingBox, greatCircleNm, initialBearingDeg } from "./geo.js";
@@ -42,14 +43,7 @@ const DEFAULTS: CandidatePairOptions = {
   excludeRecent: [],
 };
 
-/**
- * Labels for the relaxation report, applied in fixed order (§3/§4).
- *
- * "exceeded_time" is not a ladder step — it can't be *chosen*. It marks the one
- * case where the trip is longer than the time dial asked for: both endpoints
- * pinned, where the route is the answer and the budget simply doesn't apply.
- */
-export type RelaxationStep = "dropped_vibe" | "widened_region" | "exceeded_time";
+export type { RelaxationStep } from "../types.js";
 
 export interface CandidatePairResult {
   pairs: CandidatePair[];
@@ -92,15 +86,10 @@ export function candidatePairs(
   // is relaxable — report no relaxation rather than a spurious "widened_region".
   if (!base.distanceBand) return { pairs: [], relaxed: [] };
 
-  let lastPairs: CandidatePair[] = [];
-  let lastRelaxed: RelaxationStep[] = [];
-  for (const step of relaxationLadder(base)) {
-    lastPairs = runPipeline(step.constraints, index, opts);
-    lastRelaxed = step.relaxed;
-    if (lastPairs.length >= opts.threshold) break;
-  }
-
-  return { pairs: lastPairs.slice(0, opts.limit), relaxed: lastRelaxed };
+  const { results, relaxed } = relaxUntil(base, opts.threshold, (c) =>
+    runPipeline(c, index, opts),
+  );
+  return { pairs: results.slice(0, opts.limit), relaxed };
 }
 
 /**
@@ -219,6 +208,26 @@ function relaxationLadder(
   return ladder;
 }
 
+/**
+ * Walk the relaxation ladder until `run` yields at least `threshold` results,
+ * reporting what was bent. Shared by the pair and chain pipelines; the last
+ * rung's (possibly thin) results are kept — an honest best effort.
+ */
+function relaxUntil<T>(
+  base: ResolvedConstraints,
+  threshold: number,
+  run: (c: ResolvedConstraints) => T[],
+): { results: T[]; relaxed: RelaxationStep[] } {
+  let results: T[] = [];
+  let relaxed: RelaxationStep[] = [];
+  for (const step of relaxationLadder(base)) {
+    results = run(step.constraints);
+    relaxed = step.relaxed;
+    if (results.length >= threshold) break;
+  }
+  return { results, relaxed };
+}
+
 /** One hop of a chain, endpoints resolved to full airports for enrichment. */
 export interface ChainLeg {
   origin: Airport;
@@ -277,15 +286,10 @@ export function candidateChains(
 
   if (!base.distanceBand) return { chains: [], relaxed: [] };
 
-  let lastChains: CandidateChain[] = [];
-  let lastRelaxed: RelaxationStep[] = [];
-  for (const step of relaxationLadder(base)) {
-    lastChains = buildChains(step.constraints, index, opts, base.legCount);
-    lastRelaxed = step.relaxed;
-    if (lastChains.length >= opts.threshold) break;
-  }
-
-  return { chains: lastChains.slice(0, opts.limit), relaxed: lastRelaxed };
+  const { results, relaxed } = relaxUntil(base, opts.threshold, (c) =>
+    buildChains(c, index, opts, base.legCount),
+  );
+  return { chains: results.slice(0, opts.limit), relaxed };
 }
 
 /** Extend each seed pair into a full chain, then soft-rank the chains. */
@@ -306,7 +310,13 @@ function buildChains(
   const minLegs = c.tour && !finalStop ? TOUR_MIN_LEGS : legCount;
   const chains: CandidateChain[] = [];
   for (const seed of seeds) {
-    const chain = extendChain(seed, c, index, legCount, minLegs, recent, opts.seed, finalStop);
+    const chain = extendChain(seed, c, index, {
+      legCount,
+      minLegs,
+      recent,
+      ...(opts.seed !== undefined ? { seed: opts.seed } : {}),
+      ...(finalStop ? { finalStop } : {}),
+    });
     if (chain) chains.push(chain);
     if (chains.length >= opts.limit) break;
   }
@@ -321,12 +331,9 @@ function buildChains(
   const band = c.distanceBand;
   const targetFit = (chain: CandidateChain): number =>
     band
-      ? Math.round(
-          Math.abs(
-            chain.totalDistanceNm -
-              (chain.legs.length * (band.minNm + band.maxNm)) / 2,
-          ) * 10,
-        ) / 10
+      ? quantiseNm(
+          Math.abs(chain.totalDistanceNm - chain.legs.length * bandCentre(band)),
+        )
       : chain.totalDistanceNm;
   const recencyPenalty = (chain: CandidateChain): number =>
     chain.airports.reduce((n, a) => n + (recent.has(a.ident) ? 1 : 0), 0);
@@ -357,12 +364,17 @@ function extendChain(
   seed: CandidatePair,
   c: ResolvedConstraints,
   index: AirportIndex,
-  legCount: number,
-  minLegs: number,
-  recent: ReadonlySet<string>,
-  rngSeed: number | undefined,
-  finalStop?: Airport,
+  opts: {
+    legCount: number;
+    minLegs: number;
+    recent: ReadonlySet<string>;
+    /** Variety seed for hop tie-breaks (see CandidatePairOptions.seed). */
+    seed?: number;
+    /** Pinned arrival: the last hop must land here (both-ends multi-leg). */
+    finalStop?: Airport;
+  },
 ): CandidateChain | null {
+  const { legCount, minLegs, recent, seed: rngSeed, finalStop } = opts;
   const airports: Airport[] = [seed.origin, seed.destination];
   const legs: ChainLeg[] = [
     { origin: seed.origin, destination: seed.destination, distanceNm: seed.distanceNm },
@@ -435,18 +447,31 @@ interface HopContext {
   priorStops?: readonly Airport[];
 }
 
-/** Reachable, constraint-passing destinations from a fixed origin, ranked. */
-function rankedDestinations(
+/** A destination qualifying from a fixed origin, with its soft-rank inputs. */
+interface DestinationCandidate {
+  destination: Airport;
+  distanceNm: number;
+  vibeScore: number;
+}
+
+/**
+ * Every destination qualifying from a fixed origin under the current
+ * constraints: bounding-box prefilter, hard airport filter, the vibe gate
+ * (a destination filter when requested — you fly *to* the character), then the
+ * exact great-circle band check. Unranked. THE single qualification path,
+ * shared by the pair pipeline and chain extension, so a destination cannot
+ * qualify in one and not the other.
+ */
+function destinationsInBand(
   origin: Airport,
   c: ResolvedConstraints,
   index: AirportIndex,
-  ctx: HopContext = { recent: new Set() },
-): { destination: Airport; distanceNm: number; vibeScore: number }[] {
+): DestinationCandidate[] {
   const band = c.distanceBand;
   if (!band) return [];
 
   const box = boundingBox(origin, band.maxNm);
-  const out: { destination: Airport; distanceNm: number; vibeScore: number }[] = [];
+  const out: DestinationCandidate[] = [];
   for (const d of index.withinBox(box, c.region)) {
     if (d.ident === origin.ident) continue;
     if (!passesAirportFilter(d, c)) continue;
@@ -460,6 +485,19 @@ function rankedDestinations(
     if (dist < band.minNm || dist > band.maxNm) continue;
     out.push({ destination: d, distanceNm: dist, vibeScore: vibeScore(c.vibeTags, origin, d) });
   }
+  return out;
+}
+
+/** Reachable, constraint-passing destinations from a fixed origin, ranked. */
+function rankedDestinations(
+  origin: Airport,
+  c: ResolvedConstraints,
+  index: AirportIndex,
+  ctx: HopContext = { recent: new Set() },
+): DestinationCandidate[] {
+  const band = c.distanceBand;
+  if (!band) return [];
+  const out = destinationsInBand(origin, c, index);
 
   // Geometry penalty (soft, never a filter): +1 for a hop that flies back the
   // way the chain came (>90° off the arriving track), +1 for one landing
@@ -495,6 +533,11 @@ function rankedDestinations(
 }
 
 const last = <T>(arr: T[]): T => arr[arr.length - 1]!;
+
+/** Every airport ident appearing across a set of chains, deduped. */
+export function chainIdents(chains: readonly CandidateChain[]): string[] {
+  return [...new Set(chains.flatMap((c) => c.airports.map((a) => a.ident)))];
+}
 
 /**
  * Pick a geographically diverse slate from a ranked chain pool, for the model
@@ -582,13 +625,52 @@ function seededSample<T>(arr: readonly T[], n: number, seed: number): T[] {
   return out.slice(0, n);
 }
 
+/** Middle of the distance band — the "ideal" leg length for the time dial. */
+const bandCentre = (band: { minNm: number; maxNm: number }): number =>
+  (band.minNm + band.maxNm) / 2;
+
+/**
+ * Quantise a distance delta to 0.1 NM so floating-point noise between
+ * genuinely-equal candidates can't decide an order — real ties must fall
+ * through to the jitter/ident keys. Shared by every band-fit ranking key.
+ */
+const quantiseNm = (nm: number): number => Math.round(nm * 10) / 10;
+
 /** Distance from the band centre — the ranking's "how well does this leg fit
  * the time dial" key. Nearer the centre beats merely shorter: sorting by raw
- * distance systematically undershot the requested flying time. Quantised to
- * 0.1 NM so floating-point noise between genuinely-equal legs can't decide the
- * order — real ties must fall through to the jitter/ident keys. */
+ * distance systematically undershot the requested flying time. */
 function bandFit(distanceNm: number, band: { minNm: number; maxNm: number }): number {
-  return Math.round(Math.abs(distanceNm - (band.minNm + band.maxNm) / 2) * 10) / 10;
+  return quantiseNm(Math.abs(distanceNm - bandCentre(band)));
+}
+
+/**
+ * Why an airport fails the hard airport-level filter, or null if it passes.
+ *
+ * The kinds mirror the checks: no paved runway at all (jet categories),
+ * a longest (qualifying) runway below the aircraft minimum, or no (proxied)
+ * published instrument procedures. `rwyFt` rides along so a refusal can quote
+ * the actual number. Exported for `generateFlight`'s pinned-endpoint check —
+ * one function decides, so the pipeline and the refusal prose cannot diverge.
+ */
+export type AirportFilterFailure =
+  | { kind: "no_paved_runway" }
+  | { kind: "short_runway"; rwyFt: number }
+  | { kind: "no_instrument_procedures" };
+
+export function airportFilterFailure(
+  a: Airport,
+  c: ResolvedConstraints,
+): AirportFilterFailure | null {
+  const rwyFt = c.pavedRwyOnly ? a.longest_paved_rwy_ft : a.longest_rwy_ft;
+  if (rwyFt < c.minRunwayFt) {
+    return c.pavedRwyOnly && a.longest_paved_rwy_ft === 0
+      ? { kind: "no_paved_runway" }
+      : { kind: "short_runway", rwyFt };
+  }
+  if (c.ifrCapableOnly && !a.ifr_capable) {
+    return { kind: "no_instrument_procedures" };
+  }
+  return null;
 }
 
 /**
@@ -597,10 +679,7 @@ function bandFit(distanceNm: number, band: { minNm: number; maxNm: number }): nu
  * the pair destination loop, and chain extension so no path can bypass it.
  */
 function passesAirportFilter(a: Airport, c: ResolvedConstraints): boolean {
-  const rwyFt = c.pavedRwyOnly ? a.longest_paved_rwy_ft : a.longest_rwy_ft;
-  if (rwyFt < c.minRunwayFt) return false;
-  if (c.ifrCapableOnly && !a.ifr_capable) return false;
-  return true;
+  return airportFilterFailure(a, c) === null;
 }
 
 /**
@@ -647,21 +726,7 @@ function runPipeline(
   const seen = new Set<string>(); // collapse reciprocal/duplicate pairs
 
   for (const o of origins) {
-    const box = boundingBox(o, band.maxNm);
-    const dests = index.withinBox(box, c.region);
-    for (const d of dests) {
-      if (d.ident === o.ident) continue;
-      if (!passesAirportFilter(d, c)) continue;
-      // Vibe is a destination filter when requested (you fly *to* the character).
-      if (
-        c.vibeTags.length > 0 &&
-        !c.vibeTags.some((t) => d.vibe_tags.includes(t))
-      ) {
-        continue;
-      }
-      const dist = greatCircleNm(o, d);
-      if (dist < band.minNm || dist > band.maxNm) continue;
-
+    for (const { destination: d, distanceNm, vibeScore: vs } of destinationsInBand(o, c, index)) {
       const key =
         o.ident < d.ident ? `${o.ident}|${d.ident}` : `${d.ident}|${o.ident}`;
       if (seen.has(key)) continue;
@@ -670,9 +735,9 @@ function runPipeline(
       pairs.push({
         origin: o,
         destination: d,
-        distanceNm: dist,
-        estBlockMin: estBlockMin(dist, c.aircraft),
-        vibeScore: vibeScore(c.vibeTags, o, d),
+        distanceNm,
+        estBlockMin: estBlockMin(distanceNm, c.aircraft),
+        vibeScore: vs,
       });
     }
   }

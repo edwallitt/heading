@@ -1,4 +1,4 @@
-import type { Brief } from "./trpc.js";
+import type { Brief, FlightOptions } from "./trpc.js";
 
 /**
  * Presentation metadata for the five dials. The *values* are owned by the server
@@ -111,4 +111,97 @@ export function legsDisabledReason(
 /** Friendly aircraft-category label for the result card. */
 export function aircraftLabel(aircraft: Aircraft): string {
   return AIRCRAFT_LABEL[aircraft];
+}
+
+/*
+ * Viability, in ONE place. The server's `flight.options` matrices decide what
+ * fits; everything below is the single client-side reading of them, shared by
+ * the builder's greyed-out dials and the surprise-me generator so the two can
+ * never disagree about which combinations exist.
+ */
+
+/** Time bands the aircraft can actually fly (the server's viability matrix). */
+export function viableTimeBands(
+  options: FlightOptions,
+  aircraft: Aircraft,
+): TimeBand[] {
+  return options.dials.timeBand.filter((tb) => options.viability[aircraft][tb]);
+}
+
+/** How many legs fit the time×aircraft cell (the server's matrix, verbatim). */
+export function legCap(
+  options: FlightOptions,
+  aircraft: Aircraft,
+  time: TimeBand,
+): number {
+  return options.maxLegs[aircraft][time];
+}
+
+/**
+ * Why a time band can't be picked, or undefined when it can — including when
+ * no aircraft is chosen yet, since nothing narrows the dial until then.
+ */
+export function timeUnavailableReason(
+  options: FlightOptions,
+  time: TimeBand,
+  aircraft: Aircraft | undefined,
+): string | undefined {
+  if (!aircraft || options.viability[aircraft][time]) return undefined;
+  return timeDisabledReason(time, aircraft);
+}
+
+/** Why an aircraft can't be picked, or undefined when it can. */
+export function aircraftUnavailableReason(
+  options: FlightOptions,
+  aircraft: Aircraft,
+  time: TimeBand | undefined,
+): string | undefined {
+  if (!time || options.viability[aircraft][time]) return undefined;
+  return aircraftDisabledReason(aircraft, time);
+}
+
+/**
+ * Why a leg count can't be picked, or undefined when it can. Max legs depends
+ * on both time AND aircraft, so the dial only greys out once both are chosen;
+ * the server's no-flight path catches any combination that still can't be
+ * filled.
+ */
+export function legsUnavailableReason(
+  options: FlightOptions,
+  legs: number,
+  time: TimeBand | undefined,
+  aircraft: Aircraft | undefined,
+): string | undefined {
+  if (!time || !aircraft) return undefined;
+  if (legs <= legCap(options, aircraft, time)) return undefined;
+  return legsDisabledReason(legs, time, aircraft);
+}
+
+const pick = <T,>(arr: readonly T[], rng: () => number): T =>
+  arr[Math.floor(rng() * arr.length)]!;
+
+/**
+ * A random but viable brief — never an impossible time×aircraft×legs combo,
+ * because it reads the same matrices the dial greying does. `rng` is
+ * injectable for deterministic tests; it must return values in [0, 1).
+ */
+export function randomBrief(
+  options: FlightOptions,
+  rng: () => number = Math.random,
+): Brief & { legCount: LegCount; tour: boolean } {
+  const { dials } = options;
+  const aircraft = pick(dials.aircraft, rng);
+  const timeBand = pick(viableTimeBands(options, aircraft), rng);
+  const cap = legCap(options, aircraft, timeBand) || 1;
+  const legCount = pick(dials.legCount.filter((n) => n <= cap), rng) as LegCount;
+  return {
+    timeBand,
+    aircraft,
+    region: pick(dials.region, rng),
+    rules: pick(dials.rules, rng),
+    vibe: pick(dials.vibe, rng),
+    legCount,
+    // A surprise is one sitting, never a whole itinerary — tours are a choice.
+    tour: false,
+  };
 }

@@ -112,11 +112,24 @@ private struct RouteMap: MapViewRepresentable {
 
     #if os(macOS)
     func makeNSView(context: Context) -> MKMapView { makeMap(context.coordinator) }
-    func updateNSView(_ nsView: MKMapView, context: Context) {}
+    func updateNSView(_ nsView: MKMapView, context: Context) { updateMap(nsView, context.coordinator) }
     #else
     func makeUIView(context: Context) -> MKMapView { makeMap(context.coordinator) }
-    func updateUIView(_ uiView: MKMapView, context: Context) {}
+    func updateUIView(_ uiView: MKMapView, context: Context) { updateMap(uiView, context.coordinator) }
     #endif
+
+    /// SwiftUI reuses the hosted map whenever the card's structural identity
+    /// survives a data change — the Mac detail pane swaps records in place, and
+    /// "generate again" replaces the flight under a live card — so the route
+    /// must be rebuilt here, not only in make. Rebuild only when the flight
+    /// actually changed: update also fires on every unrelated parent re-render.
+    private func updateMap(_ map: MKMapView, _ coordinator: Coordinator) {
+        guard coordinator.shownFlight != flight else { return }
+        coordinator.shownFlight = flight
+        map.removeOverlays(map.overlays)
+        map.removeAnnotations(map.annotations)
+        addRoute(to: map)
+    }
 
     private func makeMap(_ coordinator: Coordinator) -> MKMapView {
         let map = MKMapView()
@@ -142,6 +155,13 @@ private struct RouteMap: MapViewRepresentable {
         #endif
         map.delegate = coordinator
 
+        coordinator.shownFlight = flight
+        addRoute(to: map)
+        return map
+    }
+
+    /// Route line, stop/fix annotations, and framing for the current flight.
+    private func addRoute(to map: MKMapView) {
         // Route line (origin → each leg's waypoints → arrival).
         let coords = routeCoordinates
         let polyline = coords.count >= 2 ? MKPolyline(coordinates: coords, count: coords.count) : nil
@@ -165,7 +185,6 @@ private struct RouteMap: MapViewRepresentable {
                 center: only, latitudinalMeters: 200_000, longitudinalMeters: 200_000
             )
         }
-        return map
     }
 
     // MARK: Geometry
@@ -228,6 +247,9 @@ private struct RouteMap: MapViewRepresentable {
     // MARK: Delegate
 
     final class Coordinator: NSObject, MKMapViewDelegate {
+        /// The flight whose route is currently drawn — `updateMap`'s change gate.
+        var shownFlight: Flight?
+
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             guard let line = overlay as? MKPolyline else { return MKOverlayRenderer(overlay: overlay) }
             let renderer = MKPolylineRenderer(polyline: line)

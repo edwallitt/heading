@@ -22,9 +22,18 @@ const generateLimiter = createRateLimiter({ limit: 30, windowMs: 60 * 60 * 1000 
  * recently shown airport idents (Phase 5). `excludeRecent` is a soft hint the
  * generator forwards to the model ("avoid these if possible"); it never gates
  * the candidate pool.
+ *
+ * Each entry must look like an ident: this list is interpolated verbatim into
+ * the model prompt, and without the shape check it was the one free-text input
+ * — arbitrary-length strings meant unbounded token spend per request, or
+ * injected prompt instructions. Slightly looser than the brief's strict
+ * four-letter rule so a stored history from older data can't fail a dispatch.
  */
 const generateInput = briefSchema.extend({
-  excludeRecent: z.array(z.string()).max(20).optional(),
+  excludeRecent: z
+    .array(z.string().regex(/^[A-Za-z0-9-]{2,8}$/))
+    .max(20)
+    .optional(),
 });
 
 /**

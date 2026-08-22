@@ -1,6 +1,7 @@
 import { Search, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { trpc } from "../trpc.js";
+import { SEGMENT } from "./ui.js";
 
 /** The departure the pilot picked — ident for the brief, name for the display. */
 export interface OriginChoice {
@@ -47,7 +48,6 @@ export function AirportPicker({ placard, value, onChange, hint }: AirportPickerP
   const [active, setActive] = useState(0);
   const debouncedQuery = useDebounced(query, 180);
   const boxRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
 
   const search = trpc.flight.searchAirports.useQuery(
@@ -146,7 +146,6 @@ export function AirportPicker({ placard, value, onChange, hint }: AirportPickerP
                 className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-mute"
               />
               <input
-                ref={inputRef}
                 // eslint-disable-next-line jsx-a11y/no-autofocus -- the field is
                 // opened by a deliberate click; focusing it is the whole point.
                 autoFocus
@@ -213,18 +212,14 @@ export function AirportPicker({ placard, value, onChange, hint }: AirportPickerP
               onClick={openPicker}
               className={[
                 "flex min-h-[44px] flex-1 items-center gap-2.5 rounded-md border px-3.5 py-2 text-left font-instrument text-sm transition",
-                value
-                  ? "border-course bg-course/[0.08] text-chalk shadow-course"
-                  : "border-line bg-panel text-mute hover:border-mute hover:text-chalk",
+                value ? SEGMENT.selected : SEGMENT.idle,
               ].join(" ")}
             >
               <span
                 aria-hidden
                 className={[
                   "h-1.5 w-1.5 shrink-0 rounded-full transition",
-                  value
-                    ? "bg-course shadow-[0_0_8px_1px_rgba(236,95,164,0.8)]"
-                    : "bg-line",
+                  value ? SEGMENT.dotLit : "bg-line",
                 ].join(" ")}
               />
               {value ? (

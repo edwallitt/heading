@@ -40,8 +40,11 @@ struct ContentView: View {
                                   onSurprise: { Task { await model.surprise() } },
                                   onDismiss: { model.clearResult() })
                 case .error(let message):
+                    // Retry re-runs the brief that FAILED (`again()` uses the
+                    // last dispatched brief) — the failure may have come from a
+                    // log re-fly or a surprise, not the current draft.
                     ErrorPanel(message: message,
-                               onRetry: { Task { await model.generateFromDraft() } },
+                               onRetry: { Task { await model.again() } },
                                onDismiss: { model.clearResult() })
                 default:
                     EmptyView()

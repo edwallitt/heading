@@ -1,11 +1,14 @@
-import type { Airport, Flight, Waypoint } from "../types.js";
-import { findAirport } from "./airports.js";
+import type { Flight, FlightLeg, Waypoint } from "../types.js";
 
 /**
  * MSFS 2024 VFR flight-plan (.pln) writer — FSX-derived AceXML, loaded via
  * World Map → Load/Save. VFR only; returns null for IFR (IFR routes via SimBrief
  * by design, §2c). No airways, no procedures, no parking position. Idents are
  * kept to simple alphanumerics (special characters in IDENT fields break loading).
+ *
+ * Pure presentation of an already-enriched Flight, like the tour-log writer:
+ * every airport datum it needs (names, coordinates, elevations) rides on the
+ * FlightLegs, so the writer never touches the airport dataset.
  *
  * COORDINATE / ALTITUDE FORMAT (MSFS WorldPosition / *LLA), verified against
  * FSX-derived .pln files MSFS loads:
@@ -44,8 +47,8 @@ export function buildVfrPln(flight: Flight): string | null {
   const lastLeg = legs[legs.length - 1];
   if (!first || !lastLeg) return null;
 
-  const dep = requireAirport(first.from_icao);
-  const dest = requireAirport(lastLeg.to_icao);
+  const dep = fromStop(first);
+  const dest = toStop(lastLeg);
   // One CruisingAlt field for the whole plan — take the highest leg cruise so the
   // filed altitude clears every leg (per-leg altitudes still drive each waypoint).
   const planCruiseFt = Math.max(
@@ -53,8 +56,8 @@ export function buildVfrPln(flight: Flight): string | null {
     0,
   );
 
-  const depLLA = worldPosition(dep.lat, dep.lon, dep.elev_ft);
-  const destLLA = worldPosition(dest.lat, dest.lon, dest.elev_ft);
+  const depLLA = worldPosition(dep.lat, dep.lon, dep.elevFt);
+  const destLLA = worldPosition(dest.lat, dest.lon, dest.elevFt);
   const stops = flight.legs.map((l) => l.to_icao);
   const title =
     legs.length === 1
@@ -93,9 +96,9 @@ export function buildVfrPln(flight: Flight): string | null {
     for (const wp of leg.waypoints) {
       lines.push(...enrouteWaypoint(wp, legCruiseFt));
     }
-    const arrival = requireAirport(leg.to_icao);
+    const arrival = toStop(leg);
     lines.push(
-      ...airportWaypoint(arrival, worldPosition(arrival.lat, arrival.lon, arrival.elev_ft)),
+      ...airportWaypoint(arrival, worldPosition(arrival.lat, arrival.lon, arrival.elevFt)),
     );
   }
 
@@ -104,14 +107,49 @@ export function buildVfrPln(flight: Flight): string | null {
   return lines.join("\n") + "\n";
 }
 
-function requireAirport(ident: string): Airport {
-  const a = findAirport(ident);
-  if (!a) throw new Error(`Airport ${ident} not found in the index — cannot build .pln.`);
-  return a;
+/** An airport stop as the writer needs it, read off a FlightLeg's endpoints. */
+interface Stop {
+  ident: string;
+  name: string;
+  lat: number;
+  lon: number;
+  elevFt: number;
+}
+
+function fromStop(leg: FlightLeg): Stop {
+  return {
+    ident: leg.from_icao,
+    name: leg.from_name,
+    lat: leg.from_lat,
+    lon: leg.from_lon,
+    elevFt: requireElev(leg.from_elev_ft, leg.from_icao),
+  };
+}
+
+function toStop(leg: FlightLeg): Stop {
+  return {
+    ident: leg.to_icao,
+    name: leg.to_name,
+    lat: leg.to_lat,
+    lon: leg.to_lon,
+    elevFt: requireElev(leg.to_elev_ft, leg.to_icao),
+  };
+}
+
+/**
+ * Elevations ship on every freshly generated leg; only a flight minted before
+ * the field existed could lack one, and those are never re-exported. Fail
+ * loudly rather than stamping a wrong altitude on an airport waypoint.
+ */
+function requireElev(elevFt: number | undefined, icao: string): number {
+  if (elevFt === undefined) {
+    throw new Error(`No elevation for ${icao} on the flight — cannot build .pln.`);
+  }
+  return elevFt;
 }
 
 /** <ATCWaypoint> for a departure/destination airport. */
-function airportWaypoint(airport: Airport, lla: string): string[] {
+function airportWaypoint(airport: Stop, lla: string): string[] {
   const id = ident(airport.ident);
   return [
     `${i(2)}<ATCWaypoint id="${id}">`,

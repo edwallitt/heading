@@ -1,13 +1,13 @@
 import type { AircraftProfile } from "../data/aircraft.js";
 import { NOTABLE_HOOKS } from "../data/notable.js";
-import type { CandidateChain } from "../lib/candidatePairs.js";
+import { chainIdents, type CandidateChain } from "../lib/candidatePairs.js";
 import { describeWeather } from "../weather/metar.js";
-import type { AirportWeather, Brief, Rules } from "../types.js";
+import type { AirportWeather, Brief, RelaxationStep, Rules } from "../types.js";
 
 export interface BuildPromptInput {
   brief: Brief;
   chains: CandidateChain[];
-  relaxed: string[];
+  relaxed: RelaxationStep[];
   aircraft: AircraftProfile;
   /** Resolved flight rules (drives whether VFR waypoints are invited). */
   rules: Rules;
@@ -48,7 +48,7 @@ or, to reject the whole list (once): {"reroll": true, "reason": <string>}
 
 If a soft constraint was relaxed, word the overview honestly (e.g. note that the requested vibe could not be matched).`;
 
-const labelFor: Record<string, string> = {
+const labelFor: Record<RelaxationStep, string> = {
   dropped_vibe: "the vibe filter was dropped",
   widened_region: "the region was widened to anywhere",
   exceeded_time:
@@ -71,6 +71,80 @@ const VIBE_GLOSS: Record<string, string> = {
     "long overwater sectors — island and archipelago operations where the route crosses open sea",
 };
 
+/**
+ * One prompt line for one candidate chain — this is exactly what the model
+ * sees per trip: the route with per-stop runway lengths, per-leg distances,
+ * vibe tags, per-stop METAR categories, on-corridor navaid suggestions, and
+ * the curated notable hooks (never invented — they come from the hand-written
+ * list).
+ */
+function formatChainLine(
+  chain: CandidateChain,
+  i: number,
+  ctx: {
+    aircraft: AircraftProfile;
+    weather?: Map<string, AirportWeather> | undefined;
+    navaids?: string[] | undefined;
+  },
+): string {
+  const route = chain.airports
+    .map((a) => {
+      // For jet categories quote the paved length (what the filter used);
+      // otherwise the longest runway of any surface.
+      const rwyFt = ctx.aircraft.paved_rwy_only
+        ? a.longest_paved_rwy_ft
+        : a.longest_rwy_ft;
+      return `${a.ident} ${a.name} (${a.iso_country}, rwy ${rwyFt} ft)`;
+    })
+    .join(" → ");
+  const perLeg = chain.legs.map((l) => `${Math.round(l.distanceNm)}`).join("+");
+  const tags =
+    [...new Set(chain.airports.flatMap((a) => a.vibe_tags))].join(",") || "—";
+  const notable = chain.airports
+    .map((a) => NOTABLE_HOOKS[a.ident])
+    .filter(Boolean)
+    .join("; ");
+  const legWord = chain.legs.length === 1 ? "leg" : "legs";
+  // Per-stop METAR categories, for the stations in this chain that reported.
+  const wx = chain.airports
+    .map((a) => {
+      const w = ctx.weather?.get(a.ident);
+      return w ? `${a.ident} ${w.category}` : null;
+    })
+    .filter(Boolean)
+    .join(", ");
+  return (
+    `[${i}] ${route} · ${chain.legs.length} ${legWord} · ` +
+    `${perLeg} NM (${Math.round(chain.totalDistanceNm)} total) · vibe: ${tags}` +
+    (wx ? ` · wx: ${wx}` : "") +
+    (ctx.navaids && ctx.navaids.length > 0
+      ? ` · navaids: ${ctx.navaids.join(", ")}`
+      : "") +
+    (notable ? ` · notable: ${notable}` : "")
+  );
+}
+
+/**
+ * Decoded conditions per unique station across the pool, so the overview can
+ * cite real weather (not just a category) without inventing anything. Empty
+ * string when no station reported.
+ */
+function formatWeatherBlock(
+  chains: CandidateChain[],
+  weather: Map<string, AirportWeather> | undefined,
+): string {
+  if (!weather || weather.size === 0) return "";
+  return chainIdents(chains)
+    .map((ident) => {
+      const w = weather.get(ident);
+      if (!w) return null;
+      const detail = describeWeather(w);
+      return `${ident}: ${w.category}${detail ? ` — ${detail}` : ""}`;
+    })
+    .filter(Boolean)
+    .join("\n");
+}
+
 /** Build the system + user prompt for one generate attempt. */
 export function buildPrompt(input: BuildPromptInput): {
   system: string;
@@ -89,67 +163,16 @@ export function buildPrompt(input: BuildPromptInput): {
   } = input;
 
   const chainLines = chains
-    .map((chain, i) => {
-      const route = chain.airports
-        .map((a) => {
-          // For jet categories quote the paved length (what the filter used);
-          // otherwise the longest runway of any surface.
-          const rwyFt = aircraft.paved_rwy_only
-            ? a.longest_paved_rwy_ft
-            : a.longest_rwy_ft;
-          return `${a.ident} ${a.name} (${a.iso_country}, rwy ${rwyFt} ft)`;
-        })
-        .join(" → ");
-      const perLeg = chain.legs.map((l) => `${Math.round(l.distanceNm)}`).join("+");
-      const tags =
-        [...new Set(chain.airports.flatMap((a) => a.vibe_tags))].join(",") || "—";
-      // Curated hooks for any famous/dramatic stop on this chain — raw material
-      // for the overview (buildPrompt never invents these; they come from the
-      // hand-written notable list).
-      const notable = chain.airports
-        .map((a) => NOTABLE_HOOKS[a.ident])
-        .filter(Boolean)
-        .join("; ");
-      const legWord = chain.legs.length === 1 ? "leg" : "legs";
-      // Per-stop METAR categories, for the stations in this chain that reported.
-      const wx = chain.airports
-        .map((a) => {
-          const w = weather?.get(a.ident);
-          return w ? `${a.ident} ${w.category}` : null;
-        })
-        .filter(Boolean)
-        .join(", ");
-      const navs = navaidsByChain?.[i];
-      return (
-        `[${i}] ${route} · ${chain.legs.length} ${legWord} · ` +
-        `${perLeg} NM (${Math.round(chain.totalDistanceNm)} total) · vibe: ${tags}` +
-        (wx ? ` · wx: ${wx}` : "") +
-        (navs && navs.length > 0 ? ` · navaids: ${navs.join(", ")}` : "") +
-        (notable ? ` · notable: ${notable}` : "")
-      );
-    })
+    .map((chain, i) =>
+      formatChainLine(chain, i, { aircraft, weather, navaids: navaidsByChain?.[i] }),
+    )
     .join("\n");
 
-  // Decoded conditions per unique station, so the overview can cite real
-  // weather (not just a category) without inventing anything.
-  const weatherLines =
-    weather && weather.size > 0
-      ? [...new Set(chains.flatMap((c) => c.airports.map((a) => a.ident)))]
-          .map((ident) => {
-            const w = weather.get(ident);
-            if (!w) return null;
-            const detail = describeWeather(w);
-            return `${ident}: ${w.category}${detail ? ` — ${detail}` : ""}`;
-          })
-          .filter(Boolean)
-          .join("\n")
-      : "";
+  const weatherLines = formatWeatherBlock(chains, weather);
 
   const relaxLine =
     relaxed.length > 0
-      ? `Relaxation applied: ${relaxed
-          .map((r) => labelFor[r] ?? r)
-          .join("; ")}.`
+      ? `Relaxation applied: ${relaxed.map((r) => labelFor[r]).join("; ")}.`
       : "Relaxation applied: none.";
 
   const excludeLine =
@@ -158,7 +181,7 @@ export function buildPrompt(input: BuildPromptInput): {
       : "";
 
   const retryLine = previousError
-    ? `Your previous response was rejected: ${previousError}. Return valid JSON matching the schema, with pairIndex in range.`
+    ? `Your previous response was rejected: ${previousError}. Return valid JSON matching the schema, with choiceIndex in range.`
     : "";
 
   const rerollLine = input.rerollUsed

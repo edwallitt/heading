@@ -1,13 +1,15 @@
 import { Navigation } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { BriefBuilder, type Draft, type LegCount } from "./components/BriefBuilder.js";
+import { BriefBuilder, type Draft } from "./components/BriefBuilder.js";
 import { DispatchStrip } from "./components/DispatchStrip.js";
 import { Dispatching } from "./components/Dispatching.js";
 import { FlightHistory } from "./components/FlightHistory.js";
 import { EmptyBoard, ErrorPanel, NoFlightPanel } from "./components/Panels.js";
 import { ResultCard } from "./components/ResultCard.js";
 import { ZuluClock } from "./components/ui.js";
+import { randomBrief } from "./dials.js";
 import { friendlyError } from "./errors.js";
+import { flightStops } from "./flight.js";
 import {
   clearHistory,
   loadHistory,
@@ -16,7 +18,7 @@ import {
   type FlightRecord,
 } from "./history.js";
 import { clearPermalink, readPermalink } from "./permalink.js";
-import type { Brief, Flight, FlightOptions } from "./trpc.js";
+import type { Brief, Flight } from "./trpc.js";
 import { trpc } from "./trpc.js";
 
 const INITIAL_DRAFT: Draft = {
@@ -29,36 +31,9 @@ const INITIAL_DRAFT: Draft = {
 
 const RECENT_CAP = 20; // recent airport idents to avoid repeating
 
-const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(Math.random() * arr.length)]!;
-
 /** All airport idents a flight visits, in order (origin + each leg's arrival). */
-function flightEndpoints(legs: Flight["legs"]): string[] {
-  const first = legs[0];
-  if (!first) return [];
-  return [first.from_icao, ...legs.map((l) => l.to_icao)];
-}
-
-/** A random but viable brief — never an impossible time×aircraft×legs combo. */
-function randomBrief({
-  dials,
-  viability,
-  maxLegs,
-}: FlightOptions): Brief & { legCount: LegCount; tour: boolean } {
-  const aircraft = pick(dials.aircraft);
-  const timeBand = pick(dials.timeBand.filter((tb) => viability[aircraft][tb]));
-  const cap = maxLegs[aircraft][timeBand] || 1;
-  const legCount = pick(dials.legCount.filter((n) => n <= cap)) as LegCount;
-  return {
-    timeBand,
-    aircraft,
-    region: pick(dials.region),
-    rules: pick(dials.rules),
-    vibe: pick(dials.vibe),
-    legCount,
-    // A surprise is one sitting, never a whole itinerary — tours are a choice.
-    tour: false,
-  };
-}
+const flightIdents = (flight: Flight): string[] =>
+  flightStops(flight).map((s) => s.icao);
 
 export function App() {
   const optionsQuery = trpc.flight.options.useQuery(undefined, { staleTime: Infinity });
@@ -77,7 +52,7 @@ export function App() {
   useEffect(() => {
     if (!shared) return;
     submitted.current = shared.brief;
-    recent.current = flightEndpoints(shared.legs);
+    recent.current = flightIdents(shared);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -94,7 +69,7 @@ export function App() {
         onSuccess: (res) => {
           if (res.status !== "ok") return;
           setRecords(recordFlight(res.flight));
-          const ids = flightEndpoints(res.flight.legs);
+          const ids = flightIdents(res.flight);
           if (ids.length === 0) return;
           recent.current = [
             ...recent.current.filter((id) => !ids.includes(id)),
@@ -198,7 +173,10 @@ export function App() {
 
       {generate.isPending ? (
         <Dispatching />
-      ) : generate.isError ? (
+      ) : !viewing && generate.isError ? (
+        // Guarded on !viewing like the no-flight branch below: a mutation's
+        // isError persists until the next mutate(), and a stale failure must
+        // not block opening a record from the log.
         <ErrorPanel message={friendlyError(generate.error)} onRetry={again} retrying={false} />
       ) : !viewing && live?.status === "no_flight" ? (
         <NoFlightPanel reason={live.reason} onSurprise={surprise} />

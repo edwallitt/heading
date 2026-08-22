@@ -28,8 +28,8 @@ async function run(input: string): Promise<void> {
   }
 
   const flight = withExports(result.flight);
-  const leg = flight.legs[0]!;
-  console.log(`  ${leg.from_icao} → ${leg.to_icao}  ${flight.rules}  ${flight.cruise_level}`);
+  const route = [flight.legs[0]!.from_icao, ...flight.legs.map((l) => l.to_icao)];
+  console.log(`  ${route.join(" → ")}  ${flight.rules}  ${flight.cruise_level}`);
   console.log(`  SimBrief: ${flight.simbrief_url}`);
 
   if (flight.pln && flight.pln_filename) {
@@ -37,8 +37,10 @@ async function run(input: string): Promise<void> {
     const path = OUT_DIR + flight.pln_filename;
     writeFileSync(path, flight.pln, "utf8");
     console.log(`  .pln written: ${path}`);
-    const wpCount = leg.waypoints.length;
-    console.log(`  waypoints in plan: ${wpCount}${wpCount ? ` (${leg.waypoints.join(", ")})` : ""}`);
+    const idents = flight.legs.flatMap((l) => l.waypoints.map((w) => w.ident));
+    console.log(
+      `  waypoints in plan: ${idents.length}${idents.length ? ` (${idents.join(", ")})` : ""}`,
+    );
   } else {
     console.log(`  .pln: none (IFR routes via SimBrief)`);
   }

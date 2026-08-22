@@ -56,8 +56,14 @@ if (isDeployment) {
   app.use("/*", serveStatic({ root: webDist }));
 
   // SPA fallback: any non-asset, non-/trpc GET returns index.html so client-side
-  // routing / permalinks resolve.
-  app.get("/*", (c) => c.html(indexHtml.toString()));
+  // routing / permalinks resolve. Paths that name a file (a dot in the last
+  // segment — hashed bundles, icons, source maps) 404 on a miss instead: a
+  // stale client asking for an old bundle must get a clean failure it can
+  // recover from, not HTML with a 200 that breaks module parsing.
+  app.get("/*", (c) => {
+    const lastSegment = c.req.path.split("/").pop() ?? "";
+    return lastSegment.includes(".") ? c.notFound() : c.html(indexHtml.toString());
+  });
 } else {
   app.get("/", (c) => c.text("Heading server — tRPC mounted at /trpc"));
 }

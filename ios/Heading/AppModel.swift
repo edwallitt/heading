@@ -24,6 +24,10 @@ final class AppModel {
 
     /// The local dispatch log, newest first — every flight this device generated.
     var history: [FlightRecord] = []
+    /// Id of the record the most recent dispatch prepended. Set ONLY by `log` —
+    /// unlike `history.first?.id`, which also changes when the newest record is
+    /// deleted — so shells can react to "a flight landed" and nothing else.
+    private(set) var lastDispatchID: String?
     /// Drives the log sheet. On the model rather than the view so a card pushed
     /// inside the sheet can close it before starting a dispatch — the dispatch
     /// overlay lives on the root screen, behind the sheet.
@@ -208,8 +212,10 @@ final class AppModel {
     /// shared permalink is someone else's, and logging it would re-add itself
     /// every time the link was opened.
     private func log(_ flight: Flight) {
-        history = Array(([FlightRecord(flight: flight)] + history).prefix(historyCap))
+        let record = FlightRecord(flight: flight)
+        history = Array(([record] + history).prefix(historyCap))
         LocalStore.saveHistory(history)
+        lastDispatchID = record.id
     }
 
     /// Re-run the brief a logged flight was dispatched from. Not `again()`: by

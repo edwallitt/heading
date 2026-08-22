@@ -9,6 +9,9 @@ function makeFlight(overrides: Partial<Flight> = {}): Flight {
     overview: "A short scenic hop.",
     why_this: "Good weather, easy nav.",
     rules: "VFR",
+    brief: { aircraft: "small_prop" },
+    relaxed: [],
+    est_block_min: 46,
     legs: [
       {
         from_icao: "LSZG",
@@ -138,6 +141,37 @@ describe("readPermalink rejects bad input", () => {
     const flight = makeFlight();
     const brokenLeg = { ...flight.legs[0]! } as Record<string, unknown>;
     delete brokenLeg.to_lat;
+    window.location.hash = encodeHash({ v: 1, f: { ...flight, legs: [brokenLeg] } });
+    expect(readPermalink()).toBeNull();
+  });
+
+  // The card dereferences these without optional chains — a flight that passes
+  // the guard while missing one would throw mid-render (no error boundary
+  // between the guard and the tree can be the only defense).
+  it.each([
+    ["brief", { brief: undefined }],
+    ["relaxed", { relaxed: undefined }],
+    ["est_block_min", { est_block_min: undefined }],
+  ])("returns null when %s is missing", (_name, override) => {
+    window.location.hash = encodeHash({
+      v: 1,
+      f: { ...makeFlight(), ...override },
+    });
+    expect(readPermalink()).toBeNull();
+  });
+
+  it("returns null when brief lacks an aircraft", () => {
+    window.location.hash = encodeHash({
+      v: 1,
+      f: { ...makeFlight(), brief: {} },
+    });
+    expect(readPermalink()).toBeNull();
+  });
+
+  it("returns null when a leg is missing its distance", () => {
+    const flight = makeFlight();
+    const brokenLeg = { ...flight.legs[0]! } as Record<string, unknown>;
+    delete brokenLeg.dist_nm;
     window.location.hash = encodeHash({ v: 1, f: { ...flight, legs: [brokenLeg] } });
     expect(readPermalink()).toBeNull();
   });

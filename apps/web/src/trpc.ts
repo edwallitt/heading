@@ -12,11 +12,11 @@ type RouterInputs = inferRouterInputs<AppRouter>;
 type RouterOutputs = inferRouterOutputs<AppRouter>;
 
 /** The full `flight.generate` input: the brief plus the anti-repeat list. */
-export type GenerateInput = RouterInputs["flight"]["generate"];
+type GenerateInput = RouterInputs["flight"]["generate"];
 /** The brief the builder assembles — the five dials (no anti-repeat list). */
 export type Brief = Omit<GenerateInput, "excludeRecent">;
 /** The discriminated `flight.generate` result: a flight, or a typed no-flight. */
-export type GenerateResult = RouterOutputs["flight"]["generate"];
+type GenerateResult = RouterOutputs["flight"]["generate"];
 /** A successfully dispatched flight (the `status: "ok"` branch). */
 export type Flight = Extract<GenerateResult, { status: "ok" }>["flight"];
 /** Brief-builder metadata: dial value lists + the viability matrix. */

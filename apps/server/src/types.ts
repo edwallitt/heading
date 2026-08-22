@@ -216,6 +216,15 @@ export interface DistanceBand {
   maxNm: number;
 }
 
+/**
+ * Labels for the relaxation report, applied in fixed order (§3/§4).
+ *
+ * "exceeded_time" is not a ladder step — it can't be *chosen*. It marks the one
+ * case where the trip is longer than the time dial asked for: both endpoints
+ * pinned, where the route is the answer and the budget simply doesn't apply.
+ */
+export type RelaxationStep = "dropped_vibe" | "widened_region" | "exceeded_time";
+
 /** A scored origin→destination candidate. */
 export interface CandidatePair {
   origin: Airport;
@@ -312,6 +321,14 @@ export interface FlightLeg {
   from_lon: number;
   to_lat: number;
   to_lon: number;
+  /**
+   * Endpoint field elevations (ft) — what the .pln writer stamps on airport
+   * waypoints, so the export layer never re-resolves airports. Optional only
+   * because flights stored before they existed (permalinks, history) lack
+   * them; every freshly generated leg carries both.
+   */
+  from_elev_ft?: number;
+  to_elev_ft?: number;
   dist_nm: number;
   /**
    * Cruise altitude for THIS leg: feet (VFR, e.g. "7500") or "FLxxx" (IFR).
@@ -356,7 +373,7 @@ export interface Flight {
   tour_name?: string;
   legs: FlightLeg[];
   /** What (if anything) was relaxed, for the honest result-card note. */
-  relaxed: string[];
+  relaxed: RelaxationStep[];
   /** "llm" = Opus picked & wrote it; "fallback" = algorithmic pick + template. */
   source: "llm" | "fallback";
   /** Live METARs for the trip's stops, in stop order (stations that reported). */

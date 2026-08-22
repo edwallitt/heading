@@ -107,7 +107,12 @@ export function clearPermalink(): void {
   history.replaceState(null, "", window.location.pathname + window.location.search);
 }
 
-/** Defensive shape guard — the hash (and stored history) is untrusted input. */
+/**
+ * Defensive shape guard — the hash (and stored history) is untrusted input,
+ * and there is no error boundary between a `true` here and the render tree.
+ * Every field the card dereferences without an optional chain must be checked:
+ * a truncated or hand-edited link that slips through throws mid-render.
+ */
 export function isFlightLike(v: unknown): v is Flight {
   if (!v || typeof v !== "object") return false;
   const f = v as Record<string, unknown>;
@@ -118,9 +123,18 @@ export function isFlightLike(v: unknown): v is Flight {
   ) {
     return false;
   }
+  // The stats grid reads these directly (`est_block_min` through formatBlock,
+  // `brief.aircraft` through the label map), and the relaxed notes map over
+  // the array — all unconditionally.
+  if (typeof f.est_block_min !== "number") return false;
+  if (!Array.isArray(f.relaxed)) return false;
+  const brief = f.brief as Record<string, unknown> | null | undefined;
+  if (!brief || typeof brief !== "object" || typeof brief.aircraft !== "string") {
+    return false;
+  }
   if (!Array.isArray(f.legs) || f.legs.length === 0) return false;
-  // Every leg must carry drawable endpoints — a multi-leg link is only as valid
-  // as its weakest hop.
+  // Every leg must carry drawable endpoints and a printable distance — a
+  // multi-leg link is only as valid as its weakest hop.
   return f.legs.every((raw) => {
     const leg = raw as Record<string, unknown>;
     return (
@@ -129,7 +143,8 @@ export function isFlightLike(v: unknown): v is Flight {
       typeof leg.from_lat === "number" &&
       typeof leg.from_lon === "number" &&
       typeof leg.to_lat === "number" &&
-      typeof leg.to_lon === "number"
+      typeof leg.to_lon === "number" &&
+      typeof leg.dist_nm === "number"
     );
   });
 }

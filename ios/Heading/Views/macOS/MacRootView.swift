@@ -27,10 +27,12 @@ struct MacRootView: View {
         .task {
             if model.options == nil { await model.loadOptions() }
         }
-        // A dispatch prepends a record with a fresh UUID, so this fires exactly
-        // once per generated flight — and shows the card without the builder
-        // having to know anything about the sidebar.
-        .onChange(of: model.history.first?.id) { _, newest in
+        // `lastDispatchID` is set exactly once per generated flight — unlike
+        // `history.first?.id`, which also changes when the newest record is
+        // *deleted* and would hijack the selection onto a card the user never
+        // picked. This shows the fresh card without the builder having to know
+        // anything about the sidebar.
+        .onChange(of: model.lastDispatchID) { _, newest in
             if let newest { selection = .record(newest) }
         }
     }
@@ -117,8 +119,11 @@ struct MacRootView: View {
                               onSurprise: { Task { await model.surprise() } },
                               onDismiss: { model.clearResult() })
             case .error(let message):
+                // Retry re-runs the brief that FAILED (`again()` uses the last
+                // dispatched brief) — the failure may have come from a log
+                // re-fly or a surprise, not the current draft.
                 ErrorPanel(message: message,
-                           onRetry: { Task { await model.generateFromDraft() } },
+                           onRetry: { Task { await model.again() } },
                            onDismiss: { model.clearResult() })
             default:
                 EmptyView()

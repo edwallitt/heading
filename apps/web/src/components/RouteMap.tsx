@@ -1,16 +1,18 @@
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef } from "react";
+import {
+  flightStops,
+  routeGeometry,
+  totalNm,
+  type LngLat,
+  type StopKind,
+} from "../flight.js";
+import { COLORS, prefersReducedMotion } from "../theme.js";
 import type { Flight } from "../trpc.js";
 
 const STYLE = "https://tiles.openfreemap.org/styles/dark";
-const COURSE = "#EC5FA4";
-
-const reducedMotion =
-  typeof window !== "undefined" &&
-  window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-
-type LngLat = [number, number];
+const COURSE = COLORS.course;
 
 /** Initial great-circle bearing (deg, clockwise from north) a → b. */
 function bearing([lon1, lat1]: LngLat, [lon2, lat2]: LngLat): number {
@@ -22,16 +24,14 @@ function bearing([lon1, lat1]: LngLat, [lon2, lat2]: LngLat): number {
   return (Math.atan2(y, x) * 180) / Math.PI;
 }
 
-type NodeKind = "origin" | "mid" | "dest";
-
-function nodeMarker(kind: NodeKind): HTMLElement {
+function nodeMarker(kind: StopKind): HTMLElement {
   const el = document.createElement("div");
-  const style: Record<NodeKind, string> = {
+  const style: Record<StopKind, string> = {
     // Destination: filled, glowing. Origin: hollow ring. Intermediate stop:
     // a smaller filled dot (a place you land, but not the finish line).
     dest: `width:14px;height:14px;background:${COURSE};box-shadow:0 0 0 4px rgba(236,95,164,0.25),0 0 10px 1px rgba(236,95,164,0.7);`,
-    origin: `width:14px;height:14px;background:#0E1419;border:2px solid #8696A3;`,
-    mid: `width:11px;height:11px;background:${COURSE};border:2px solid #0E1419;box-shadow:0 0 6px 1px rgba(236,95,164,0.5);`,
+    origin: `width:14px;height:14px;background:${COLORS.ink};border:2px solid ${COLORS.mute};`,
+    mid: `width:11px;height:11px;background:${COURSE};border:2px solid ${COLORS.ink};box-shadow:0 0 6px 1px rgba(236,95,164,0.5);`,
   };
   el.style.cssText = `border-radius:9999px;box-sizing:border-box;${style[kind]}`;
   return el;
@@ -40,8 +40,8 @@ function nodeMarker(kind: NodeKind): HTMLElement {
 function dartMarker(): HTMLElement {
   const el = document.createElement("div");
   el.innerHTML = `<svg width="30" height="30" viewBox="-15 -15 30 30" aria-hidden="true">
-    <circle r="12" fill="#0E1419" stroke="${COURSE}" stroke-width="1.5" opacity="0.9"/>
-    <path d="M 0 -8 L 6 7 L 0 3.5 L -6 7 Z" fill="${COURSE}" stroke="#0E1419" stroke-width="1" stroke-linejoin="round"/>
+    <circle r="12" fill="${COLORS.ink}" stroke="${COURSE}" stroke-width="1.5" opacity="0.9"/>
+    <path d="M 0 -8 L 6 7 L 0 3.5 L -6 7 Z" fill="${COURSE}" stroke="${COLORS.ink}" stroke-width="1" stroke-linejoin="round"/>
   </svg>`;
   return el;
 }
@@ -51,16 +51,15 @@ function labelMarker(text: string, lit: boolean): HTMLElement {
   const el = document.createElement("div");
   el.textContent = text;
   el.style.cssText = `font-family:"Chakra Petch",system-ui,sans-serif;font-size:11px;font-weight:600;letter-spacing:0.05em;line-height:1;white-space:nowrap;padding:3px 6px;border-radius:4px;color:${
-    lit ? COURSE : "#EAEFF2"
-  };background:rgba(14,20,25,0.85);border:1px solid #2A3742;box-shadow:0 1px 3px rgba(0,0,0,0.4);backdrop-filter:blur(2px);pointer-events:none;`;
+    lit ? COURSE : COLORS.chalk
+  };background:rgba(14,20,25,0.85);border:1px solid ${COLORS.line};box-shadow:0 1px 3px rgba(0,0,0,0.4);backdrop-filter:blur(2px);pointer-events:none;`;
   return el;
 }
 
 /** A tiny rotated-square fix marker for a scenic navaid waypoint. */
 function waypointMarker(): HTMLElement {
   const el = document.createElement("div");
-  el.style.cssText =
-    "width:8px;height:8px;background:#0E1419;border:1.5px solid #8696A3;transform:rotate(45deg);box-sizing:border-box;";
+  el.style.cssText = `width:8px;height:8px;background:${COLORS.ink};border:1.5px solid ${COLORS.mute};transform:rotate(45deg);box-sizing:border-box;`;
   return el;
 }
 
@@ -68,8 +67,7 @@ function waypointMarker(): HTMLElement {
 function waypointLabel(text: string): HTMLElement {
   const el = document.createElement("div");
   el.textContent = text;
-  el.style.cssText =
-    'font-family:"Chakra Petch",system-ui,sans-serif;font-size:9px;font-weight:600;letter-spacing:0.05em;line-height:1;white-space:nowrap;padding:2px 4px;border-radius:3px;color:#8696A3;background:rgba(14,20,25,0.75);border:1px solid #2A3742;pointer-events:none;';
+  el.style.cssText = `font-family:"Chakra Petch",system-ui,sans-serif;font-size:9px;font-weight:600;letter-spacing:0.05em;line-height:1;white-space:nowrap;padding:2px 4px;border-radius:3px;color:${COLORS.mute};background:rgba(14,20,25,0.75);border:1px solid ${COLORS.line};pointer-events:none;`;
   return el;
 }
 
@@ -84,39 +82,10 @@ export function RouteMap({ flight }: { flight: Flight }) {
 
   useEffect(() => {
     const container = containerRef.current;
-    const legs = flight.legs;
-    const first = legs[0];
-    if (!container || !first) return;
-
-    // Per-leg geometry: endpoints plus any VFR scenic waypoints on that leg.
-    const legPaths = legs.map((leg) => {
-      const waypoints = leg.waypoints.filter(
-        (w) => Number.isFinite(w.lat) && Number.isFinite(w.lon),
-      );
-      return {
-        from: [leg.from_lon, leg.from_lat] as LngLat,
-        to: [leg.to_lon, leg.to_lat] as LngLat,
-        mids: waypoints.map((w) => [w.lon, w.lat] as LngLat),
-        // Named navaids get a fix marker + ident chip; raw points stay as
-        // unlabelled bends in the course line.
-        fixes: waypoints.filter((w) => w.kind === "navaid"),
-      };
-    });
-
-    // One continuous course line: origin, then each leg's mids + arrival. A shared
-    // airport (leg N arrival = leg N+1 departure) appears once.
-    const path: LngLat[] = [legPaths[0]!.from];
-    for (const lp of legPaths) path.push(...lp.mids, lp.to);
-
-    // Airport nodes with labels: origin, each intermediate stop, destination.
-    const stops: { coord: LngLat; icao: string; kind: NodeKind }[] = [
-      { coord: legPaths[0]!.from, icao: first.from_icao, kind: "origin" },
-      ...legs.map((leg, idx) => ({
-        coord: [leg.to_lon, leg.to_lat] as LngLat,
-        icao: leg.to_icao,
-        kind: (idx === legs.length - 1 ? "dest" : "mid") as NodeKind,
-      })),
-    ];
+    // All route derivation is `routeGeometry` (pure, tested); from here down
+    // the effect is purely map lifecycle — sources, layers, markers, bounds.
+    const { legPaths, path, stops } = routeGeometry(flight.legs);
+    if (!container || path.length === 0) return;
 
     const map = new maplibregl.Map({
       container,
@@ -135,7 +104,7 @@ export function RouteMap({ flight }: { flight: Flight }) {
       // as the card arrives. The source starts collapsed on the origin and the
       // animation extends it; under reduced motion the full path renders at
       // once (see `animateCourse`).
-      const initialPath: LngLat[] = reducedMotion
+      const initialPath: LngLat[] = prefersReducedMotion
         ? path
         : [path[0]!, path[0]!];
       map.addSource("route", {
@@ -174,16 +143,15 @@ export function RouteMap({ flight }: { flight: Flight }) {
       // Scenic navaid fixes: a small square + ident chip, quieter than stops.
       for (const lp of legPaths) {
         for (const fix of lp.fixes) {
-          const coord: LngLat = [fix.lon, fix.lat];
           new maplibregl.Marker({ element: waypointMarker() })
-            .setLngLat(coord)
+            .setLngLat(fix.coord)
             .addTo(map);
           new maplibregl.Marker({
             element: waypointLabel(fix.ident),
             anchor: "top",
             offset: [0, 8],
           })
-            .setLngLat(coord)
+            .setLngLat(fix.coord)
             .addTo(map);
         }
       }
@@ -206,11 +174,11 @@ export function RouteMap({ flight }: { flight: Flight }) {
       map.fitBounds(bounds, {
         padding: { top: 80, bottom: 56, left: 56, right: 56 },
         maxZoom: 8,
-        animate: !reducedMotion,
-        duration: reducedMotion ? 0 : 700,
+        animate: !prefersReducedMotion,
+        duration: prefersReducedMotion ? 0 : 700,
       });
 
-      if (!reducedMotion) cancelDraw = animateCourse(map, path);
+      if (!prefersReducedMotion) cancelDraw = animateCourse(map, path);
     });
 
     return () => {
@@ -220,11 +188,9 @@ export function RouteMap({ flight }: { flight: Flight }) {
   }, [flight]);
 
   const legs = flight.legs;
-  const totalNm = legs.reduce((sum, l) => sum + l.dist_nm, 0);
-  const routeLabel =
-    legs.length > 0
-      ? [legs[0]!.from_icao, ...legs.map((l) => l.to_icao)].join(" to ")
-      : "";
+  const routeLabel = flightStops(flight)
+    .map((s) => s.icao)
+    .join(" to ");
 
   return (
     <div className="relative">
@@ -236,7 +202,7 @@ export function RouteMap({ flight }: { flight: Flight }) {
       />
       {legs.length > 0 ? (
         <span className="pointer-events-none absolute bottom-2.5 left-2.5 rounded border border-line bg-ink/85 px-2 py-0.5 font-instrument text-xs font-medium tabular-nums tracking-wide text-course backdrop-blur-sm">
-          {totalNm.toLocaleString()} NM
+          {totalNm(flight).toLocaleString()} NM
           {legs.length > 1 ? ` · ${legs.length} legs` : ""}
         </span>
       ) : null}

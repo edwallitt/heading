@@ -1,10 +1,7 @@
 import { useEffect, useState } from "react";
+import { COLORS, prefersReducedMotion } from "../theme.js";
 
 const STAGES = ["Scanning airfields", "Plotting the leg", "Briefing the flight"];
-
-const prefersReducedMotion =
-  typeof window !== "undefined" &&
-  window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
 /**
  * The Opus dispatch wait — a slow compass sweep with the work it's doing called
@@ -25,8 +22,8 @@ export function Dispatching() {
   return (
     <section className="animate-rise-in flex flex-col items-center gap-6 rounded-xl border border-line bg-panel/60 px-6 py-14 text-center shadow-panel">
       <svg viewBox="0 0 120 120" className="h-28 w-28" role="img" aria-label="Dispatching">
-        <circle cx="60" cy="60" r="52" fill="none" stroke="#2A3742" strokeWidth="1.5" />
-        <circle cx="60" cy="60" r="40" fill="none" stroke="#2A3742" strokeWidth="1" strokeOpacity="0.6" />
+        <circle cx="60" cy="60" r="52" fill="none" stroke={COLORS.line} strokeWidth="1.5" />
+        <circle cx="60" cy="60" r="40" fill="none" stroke={COLORS.line} strokeWidth="1" strokeOpacity="0.6" />
         {Array.from({ length: 12 }).map((_, i) => {
           const a = (i * 30 * Math.PI) / 180;
           const r1 = 52;
@@ -38,16 +35,16 @@ export function Dispatching() {
               y1={60 - r1 * Math.cos(a)}
               x2={60 + r2 * Math.sin(a)}
               y2={60 - r2 * Math.cos(a)}
-              stroke="#2A3742"
+              stroke={COLORS.line}
               strokeWidth="1.5"
             />
           );
         })}
         <g className="animate-sweep" style={{ transformOrigin: "60px 60px" }}>
-          <line x1="60" y1="60" x2="60" y2="14" stroke="#EC5FA4" strokeWidth="2" strokeLinecap="round" />
-          <circle cx="60" cy="14" r="2.5" fill="#EC5FA4" />
+          <line x1="60" y1="60" x2="60" y2="14" stroke={COLORS.course} strokeWidth="2" strokeLinecap="round" />
+          <circle cx="60" cy="14" r="2.5" fill={COLORS.course} />
         </g>
-        <circle cx="60" cy="60" r="3.5" fill="#EC5FA4" />
+        <circle cx="60" cy="60" r="3.5" fill={COLORS.course} />
       </svg>
 
       <div className="space-y-1.5">

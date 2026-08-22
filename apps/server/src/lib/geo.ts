@@ -4,6 +4,7 @@ import type { BBox, LatLon } from "../types.js";
 const EARTH_RADIUS_NM = 3440.065;
 
 const toRad = (deg: number): number => (deg * Math.PI) / 180;
+const toDeg = (rad: number): number => (rad * 180) / Math.PI;
 
 /**
  * Great-circle distance between two points, in nautical miles (haversine).
@@ -28,7 +29,6 @@ export function greatCircleNm(a: LatLon, b: LatLon): number {
  * reversal penalty.
  */
 export function initialBearingDeg(a: LatLon, b: LatLon): number {
-  const toDeg = (rad: number): number => (rad * 180) / Math.PI;
   const phi1 = toRad(a.lat);
   const phi2 = toRad(b.lat);
   const dLon = toRad(b.lon - a.lon);
@@ -70,24 +70,34 @@ export function segmentDistanceNm(p: LatLon, a: LatLon, b: LatLon): number {
  * Bounding box covering everything within `radiusNm` of `center`.
  *
  * Used as a cheap prefilter before the exact great-circle test so the query
- * never scans the whole index. 1° latitude ≈ 60 NM; longitude degrees shrink
- * with latitude. Latitude is clamped to the poles; if the box would span a
- * longitude range ≥ 360° (very high latitude) longitude is left unconstrained.
+ * never scans the whole index — so it must never be NARROWER than the true
+ * circle: a too-small box silently drops in-range candidates that the exact
+ * test would have kept. Two spherical effects matter here:
+ *
+ *  - The circle's widest longitude span is asin(sin r / cos lat), not the
+ *    planar r / cos lat evaluated at the centre latitude — the planar form
+ *    under-covers at high latitudes (≈2° of longitude short for a 3–5 hr
+ *    turboprop band at 60°N).
+ *  - A circle that reaches past a pole covers EVERY longitude (a trans-polar
+ *    long-haul from Greenland), so longitude must be left unconstrained.
  */
 export function boundingBox(center: LatLon, radiusNm: number): BBox {
-  const latDelta = radiusNm / 60;
+  const latDelta = radiusNm / 60; // the radius in degrees of arc
   const minLat = Math.max(-90, center.lat - latDelta);
   const maxLat = Math.min(90, center.lat + latDelta);
 
-  const cosLat = Math.cos(toRad(center.lat));
-  // Near the poles cosLat → 0; guard against blow-up by unconstraining longitude.
-  if (cosLat < 1e-6) {
+  // Past-a-pole circles cover all longitudes. This also guards the cos → 0
+  // blow-up at the poles themselves.
+  if (latDelta >= 90 - Math.abs(center.lat)) {
     return { minLat, maxLat, minLon: -180, maxLon: 180, lonWraps: false };
   }
-  const lonDelta = radiusNm / (60 * cosLat);
-  if (lonDelta >= 180) {
-    return { minLat, maxLat, minLon: -180, maxLon: 180, lonWraps: false };
-  }
+
+  // Widest longitude deviation of the spherical cap. The pole check above
+  // guarantees sin r < cos lat, so the asin argument is in range and the
+  // delta is under 90° — the box can never span the full circle from here.
+  const lonDelta = toDeg(
+    Math.asin(Math.sin(toRad(latDelta)) / Math.cos(toRad(center.lat))),
+  );
 
   let minLon = center.lon - lonDelta;
   let maxLon = center.lon + lonDelta;

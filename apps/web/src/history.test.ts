@@ -18,6 +18,8 @@ function makeFlight(from = "LSZG", to = "LSZS"): Flight {
     why_this: "Good weather, easy nav.",
     rules: "VFR",
     brief: { aircraft: "small_prop" },
+    relaxed: [],
+    est_block_min: 52,
     legs: [
       {
         from_icao: from,

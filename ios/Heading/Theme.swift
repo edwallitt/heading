@@ -6,7 +6,6 @@ import SwiftUI
 enum Theme {
     // Course accent — the magenta used for the route line and live selections.
     static let accent = Color(hex: 0xEC5FA4)
-    static let accentDim = Color(hex: 0xB84A82)
 
     // Backdrop — a dusk gradient behind everything.
     static let backdropTop = Color(hex: 0x0B1020)

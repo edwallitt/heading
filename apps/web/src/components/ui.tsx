@@ -11,6 +11,18 @@ const VARIANTS: Record<Variant, string> = {
     "bg-transparent text-mute border border-transparent hover:text-chalk hover:border-line",
 };
 
+/**
+ * The dial-segment vocabulary — the selected/idle field classes and the glowing
+ * status dot — shared by SegmentedDial and the airport picker's closed field,
+ * so the app's core control look is defined once. (Disabled styling stays with
+ * SegmentedDial; it's the only control that greys out.)
+ */
+export const SEGMENT = {
+  selected: "border-course bg-course/[0.08] text-chalk shadow-course",
+  idle: "border-line bg-panel text-mute hover:border-mute hover:text-chalk",
+  dotLit: "bg-course shadow-[0_0_8px_1px_rgba(236,95,164,0.8)]",
+} as const;
+
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant;
   icon?: ReactNode;

@@ -1,4 +1,5 @@
-import type { AirportFacility, Flight } from "../types.js";
+import { CATEGORY_LABEL } from "../data/aircraft.js";
+import type { AirportFacility, Flight, RelaxationStep } from "../types.js";
 
 /**
  * Tour log export: a Markdown file the pilot downloads to keep track of a tour
@@ -19,16 +20,8 @@ export interface TourMarkdown {
   filename: string;
 }
 
-/** Plain category labels for the header line (no article, unlike refusals). */
-const CATEGORY_LABEL: Record<string, string> = {
-  small_prop: "small prop",
-  turboprop: "turboprop",
-  regional_jet: "regional jet",
-  airliner: "airliner",
-};
-
 /** User-facing honest-relaxation copy (mirrors the clients' cards). */
-const RELAXED_COPY: Record<string, string> = {
+const RELAXED_COPY: Record<RelaxationStep, string> = {
   dropped_vibe: "No airfields matched the requested vibe nearby — vibe relaxed.",
   widened_region: "Few matches in the requested region — search widened.",
   exceeded_time: "Longer than the time band — both ends were named, so the route wins.",
@@ -46,7 +39,7 @@ export function buildTourMarkdown(
 
   const legs = flight.legs;
   const totalNm = Math.round(legs.reduce((sum, l) => sum + l.dist_nm, 0));
-  const aircraft = CATEGORY_LABEL[flight.brief.aircraft] ?? flight.brief.aircraft;
+  const aircraft = CATEGORY_LABEL[flight.brief.aircraft];
 
   const lines: string[] = [];
   lines.push(`# ${flight.tour_name}`);
@@ -62,7 +55,7 @@ export function buildTourMarkdown(
   lines.push(`**Why this one:** ${flight.why_this}`);
   for (const code of flight.relaxed) {
     lines.push("");
-    lines.push(`*${RELAXED_COPY[code] ?? code}*`);
+    lines.push(`*${RELAXED_COPY[code]}*`);
   }
 
   lines.push("");

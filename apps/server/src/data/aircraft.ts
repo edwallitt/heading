@@ -90,6 +90,18 @@ export const AIRCRAFT: readonly AircraftProfile[] = [
   },
 ] as const;
 
+/**
+ * Plain-English category names ("small prop"). The single source for every
+ * user-facing rendering — refusals prepend an article, the tour log uses them
+ * bare — so a new category means one edit here, not a hunt for hand-kept maps.
+ */
+export const CATEGORY_LABEL: Record<AircraftCategory, string> = {
+  small_prop: "small prop",
+  turboprop: "turboprop",
+  regional_jet: "regional jet",
+  airliner: "airliner",
+};
+
 const BY_CATEGORY = new Map<AircraftCategory, AircraftProfile>(
   AIRCRAFT.map((a) => [a.category, a]),
 );

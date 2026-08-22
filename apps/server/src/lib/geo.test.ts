@@ -85,4 +85,22 @@ describe("boundingBox / inBoundingBox", () => {
     expect(inBoundingBox({ lat: 0, lon: -179 }, box)).toBe(true);
     expect(inBoundingBox({ lat: 0, lon: 0 }, box)).toBe(false);
   });
+
+  it("covers the full spherical cap at high latitude (planar width under-covers)", () => {
+    // ~592 NM from (60, 0) but at lon 20.02 — outside the old planar box
+    // (half-width 20°) while inside the true cap (asin form, ~20.3°).
+    const center = { lat: 60, lon: 0 };
+    const p = { lat: 61.5, lon: 20.02 };
+    expect(greatCircleNm(center, p)).toBeLessThan(600);
+    expect(inBoundingBox(p, boundingBox(center, 600))).toBe(true);
+  });
+
+  it("unconstrains longitude when the circle reaches past a pole", () => {
+    // 1000 NM from (80, 0) reaches past the north pole, so every longitude
+    // qualifies — including a point on the far side, 900 NM over the top.
+    const center = { lat: 80, lon: 0 };
+    const p = { lat: 85, lon: 180 };
+    expect(greatCircleNm(center, p)).toBeLessThan(1000);
+    expect(inBoundingBox(p, boundingBox(center, 1000))).toBe(true);
+  });
 });

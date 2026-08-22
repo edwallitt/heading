@@ -1,4 +1,5 @@
 import { AlertTriangle, Compass, RotateCw, Shuffle } from "lucide-react";
+import { COLORS } from "../theme.js";
 import { Button } from "./ui.js";
 
 /** A request that failed (network / server error) — recoverable, so offer retry. */
@@ -42,11 +43,11 @@ export function EmptyBoard({ onSurprise }: { onSurprise: () => void }) {
   return (
     <section className="flex flex-col items-center gap-3 px-6 py-12 text-center">
       <svg width="72" height="72" viewBox="0 0 120 120" aria-hidden="true" className="opacity-50">
-        <circle cx="60" cy="60" r="52" fill="none" stroke="#2A3742" strokeWidth="1.5" />
-        <circle cx="60" cy="60" r="40" fill="none" stroke="#2A3742" strokeWidth="1" strokeOpacity="0.6" />
-        <path d="M60 18 L66 60 L60 102 L54 60 Z" fill="#2A3742" />
-        <path d="M18 60 L60 54 L102 60 L60 66 Z" fill="#2A3742" />
-        <circle cx="60" cy="60" r="3.5" fill="#7A3056" />
+        <circle cx="60" cy="60" r="52" fill="none" stroke={COLORS.line} strokeWidth="1.5" />
+        <circle cx="60" cy="60" r="40" fill="none" stroke={COLORS.line} strokeWidth="1" strokeOpacity="0.6" />
+        <path d="M60 18 L66 60 L60 102 L54 60 Z" fill={COLORS.line} />
+        <path d="M18 60 L60 54 L102 60 L60 66 Z" fill={COLORS.line} />
+        <circle cx="60" cy="60" r="3.5" fill={COLORS.courseDim} />
       </svg>
       <span className="placard">Nothing on the board</span>
       <p className="max-w-sm text-sm leading-relaxed text-mute">

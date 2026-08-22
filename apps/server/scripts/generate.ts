@@ -24,20 +24,22 @@ function printResult(input: string, result: GenerateFlightResult): void {
   }
 
   const f = result.flight;
-  const leg = f.legs[0]!;
   if (f.source === "fallback") {
     console.log("  ⚠️  ALGORITHMIC FALLBACK (model unavailable or invalid x2)");
   }
-  console.log(
-    `  ${leg.from_icao} → ${leg.to_icao}  ${leg.dist_nm} NM  ` +
-      `~${f.est_block_min} min  ${f.rules} ${f.cruise_level}  ` +
-      `[${f.aircraft_type}]`,
-  );
+  if (f.tour_name) console.log(`  tour: ${f.tour_name}`);
+  // One line per leg — multi-leg trips and tours are chains, not a single hop.
+  for (const leg of f.legs) {
+    console.log(
+      `  ${leg.from_icao} → ${leg.to_icao}  ${leg.dist_nm} NM  ${leg.cruise_level}` +
+        (leg.waypoints.length > 0
+          ? `  via ${leg.waypoints.map((w) => w.ident).join(" ")}`
+          : ""),
+    );
+  }
+  console.log(`  ~${f.est_block_min} min total  ${f.rules}  [${f.aircraft_type}]`);
   if (f.relaxed.length > 0) {
     console.log(`  relaxed: ${f.relaxed.join(" → ")}`);
-  }
-  if (leg.waypoints.length > 0) {
-    console.log(`  waypoints: ${leg.waypoints.join("  ")}`);
   }
   for (const w of f.weather ?? []) {
     console.log(`  wx ${w.icao}: ${w.category}  ${w.raw}`);

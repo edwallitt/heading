@@ -5,10 +5,11 @@ import type { Flight } from "../types.js";
 import { buildVfrPln } from "./pln.js";
 
 /**
- * Fixed, deterministic flight (no LLM call). Airport coordinates come from the
- * committed dataset; waypoints are pre-resolved (as generation now emits them),
- * with WIL matching the baked navaid — this golden test locks the exact MSFS
- * .pln format against silent regression.
+ * Fixed, deterministic flight (no LLM call). Airport names, coordinates and
+ * elevations ride on the legs exactly as enrichment emits them (values from
+ * the committed dataset); waypoints are pre-resolved, with WIL matching the
+ * baked navaid — this golden test locks the exact MSFS .pln format against
+ * silent regression.
  */
 const GOLDEN_FLIGHT: Flight = {
   brief: {
@@ -29,12 +30,14 @@ const GOLDEN_FLIGHT: Flight = {
     {
       from_icao: "LSZG",
       to_icao: "LSZS",
-      from_name: "Grenchen",
-      to_name: "Samedan",
-      from_lat: 47.18,
-      from_lon: 7.42,
-      to_lat: 46.53,
-      to_lon: 9.88,
+      from_name: "Grenchen Airfield",
+      to_name: "Engadin Airport",
+      from_lat: 47.181599,
+      from_lon: 7.41719,
+      to_lat: 46.5341,
+      to_lon: 9.88411,
+      from_elev_ft: 1411,
+      to_elev_ft: 5600,
       dist_nm: 108,
       cruise_level: "5500",
       waypoints: [

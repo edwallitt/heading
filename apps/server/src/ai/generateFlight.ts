@@ -1,14 +1,16 @@
-import type { AircraftProfile } from "../data/aircraft.js";
+import { CATEGORY_LABEL, type AircraftProfile } from "../data/aircraft.js";
 import type { AirportIndex } from "../data/airportIndex.js";
 import {
+  airportFilterFailure,
   candidateChains,
+  chainIdents,
   diverseSlate,
   type CandidateChain,
 } from "../lib/candidatePairs.js";
 import { estBlockMin } from "../lib/blockTime.js";
 import { greatCircleNm, initialBearingDeg } from "../lib/geo.js";
 import { legalVfrAltitude } from "../lib/vfrAltitude.js";
-import { resolveBrief } from "../lib/resolveBrief.js";
+import { resolveBrief, type ResolvedConstraints } from "../lib/resolveBrief.js";
 import { assignWaypoints, suggestNavaids } from "../lib/scenicWaypoints.js";
 import { eveningSun } from "../lib/sun.js";
 import type { WeatherProvider } from "../weather/metar.js";
@@ -21,6 +23,7 @@ import type {
   FlightLeg,
   GoldenHour,
   Navaid,
+  RelaxationStep,
   Rules,
 } from "../types.js";
 import { buildPrompt } from "./buildPrompt.js";
@@ -67,7 +70,7 @@ export interface GenerateFlightDeps {
  */
 interface Pool {
   chains: CandidateChain[];
-  relaxed: string[];
+  relaxed: RelaxationStep[];
   weather: Map<string, AirportWeather>;
   navaidsByChain?: string[][];
 }
@@ -106,15 +109,15 @@ export async function generateFlight(
     deps.navaids ?? (await import("../data/navaids.js")).allNavaids;
   const excludeRecent = deps.excludeRecent ?? [];
 
-  const pool = await assemblePool(
+  const pool = await assemblePool({
     brief,
     index,
     constraints,
     deps,
     navaids,
-    deps.seed,
-    [],
-  );
+    seed: deps.seed,
+    extraExclude: [],
+  });
   if (!pool) {
     // Should be rare (e.g. impossible budget, or a leg count too high to chain).
     // Never call the model.
@@ -132,40 +135,40 @@ export async function generateFlight(
   // The model's one-shot escape hatch: a fresh pool under a different seed,
   // with everything it just rejected demoted like recently-shown airports.
   const requestReroll = (rejected: Pool): Promise<Pool | null> =>
-    assemblePool(
+    assemblePool({
       brief,
       index,
       constraints,
       deps,
       navaids,
-      (deps.seed ?? 0) + 1,
-      rejected.chains.flatMap((c) => c.airports.map((a) => a.ident)),
-    );
+      seed: (deps.seed ?? 0) + 1,
+      extraExclude: chainIdents(rejected.chains),
+    });
 
   const { choice, pool: finalPool } = deps.client
-    ? await chooseWithLlm(
+    ? await chooseWithLlm({
         brief,
         pool,
-        constraints.aircraft,
-        constraints.rules,
-        deps.client,
+        aircraft: constraints.aircraft,
+        rules: constraints.rules,
+        client: deps.client,
         excludeRecent,
         requestReroll,
-      )
+      })
     : { choice: fallbackChoice(pool.chains), pool };
 
   return {
     status: "ok",
-    flight: enrich(
+    flight: enrich({
       brief,
-      constraints.aircraft,
-      constraints.rules,
+      aircraft: constraints.aircraft,
+      rules: constraints.rules,
       choice,
-      finalPool.relaxed,
-      finalPool.weather,
-      deps.now ?? new Date(),
+      relaxed: finalPool.relaxed,
+      weather: finalPool.weather,
+      now: deps.now ?? new Date(),
       navaids,
-    ),
+    }),
   };
 }
 
@@ -175,15 +178,18 @@ export async function generateFlight(
  * per-chain navaid suggestions. Null when nothing qualifies — the caller owns
  * the wording of that refusal.
  */
-async function assemblePool(
-  brief: Brief,
-  index: AirportIndex,
-  constraints: ReturnType<typeof resolveBrief>,
-  deps: GenerateFlightDeps,
-  navaids: readonly Navaid[],
-  seed: number | undefined,
-  extraExclude: string[],
-): Promise<Pool | null> {
+async function assemblePool(input: {
+  brief: Brief;
+  index: AirportIndex;
+  constraints: ResolvedConstraints;
+  deps: GenerateFlightDeps;
+  navaids: readonly Navaid[];
+  /** Variety seed for this pool; the reroll passes a different one. */
+  seed: number | undefined;
+  /** Idents demoted like recently-shown airports (the rejected slate). */
+  extraExclude: string[];
+}): Promise<Pool | null> {
+  const { brief, index, constraints, deps, navaids, seed, extraExclude } = input;
   const { chains, relaxed } = candidateChains(brief, index, {
     excludeRecent: [...(deps.excludeRecent ?? []), ...extraExclude],
     limit: POOL_LIMIT,
@@ -219,10 +225,7 @@ async function assemblePool(
  * pinned. A both-ends brief only lands here on a multi-leg trip: the single-leg
  * route is dispatched outright, so the missing piece is always an intermediate.
  */
-function unreachableReason(
-  c: ReturnType<typeof resolveBrief>,
-  brief: Brief,
-): string {
+function unreachableReason(c: ResolvedConstraints, brief: Brief): string {
   const { originIdent: from, destinationIdent: to } = c;
   if (brief.tour) {
     const anchor = from ? ` from ${from}` : to ? ` ending at ${to}` : "";
@@ -241,13 +244,11 @@ function unreachableReason(
   return "No candidate trips matched the brief, even after relaxation.";
 }
 
-/** Plain-English aircraft category names (article included), for refusals. */
-const CATEGORY_PHRASE: Record<Brief["aircraft"], string> = {
-  small_prop: "a small prop",
-  turboprop: "a turboprop",
-  regional_jet: "a regional jet",
-  airliner: "an airliner",
-};
+/** "a small prop" / "an airliner" — the shared category label with its article. */
+function categoryPhrase(category: Brief["aircraft"]): string {
+  const label = CATEGORY_LABEL[category];
+  return `${/^[aeiou]/.test(label) ? "an" : "a"} ${label}`;
+}
 
 const ft = (n: number): string => `${n.toLocaleString("en-US")} ft`;
 
@@ -257,7 +258,7 @@ const ft = (n: number): string => `${n.toLocaleString("en-US")} ft`;
  */
 function checkPinnedEndpoints(
   index: AirportIndex,
-  c: ReturnType<typeof resolveBrief>,
+  c: ResolvedConstraints,
 ): string | null {
   const { originIdent, destinationIdent } = c;
   const problem =
@@ -276,42 +277,41 @@ function checkPinnedEndpoints(
   const destination = index.byIdent(destinationIdent)!;
   const distanceNm = Math.round(greatCircleNm(origin, destination));
   if (distanceNm > c.aircraft.range_nm) {
-    return `${originIdent} → ${destinationIdent} is ${distanceNm.toLocaleString("en-US")} NM — beyond ${CATEGORY_PHRASE[c.aircraft.category]}'s ${c.aircraft.range_nm.toLocaleString("en-US")} NM range.`;
+    return `${originIdent} → ${destinationIdent} is ${distanceNm.toLocaleString("en-US")} NM — beyond ${categoryPhrase(c.aircraft.category)}'s ${c.aircraft.range_nm.toLocaleString("en-US")} NM range.`;
   }
   return null;
 }
 
 /**
- * Why one pinned endpoint can't be used, or null if it can. Only the hard
- * airport-level constraints are checked here (existence, runway, instrument
- * procedures) — the same ones `passesAirportFilter` applies in the pipeline,
- * restated so the pilot gets the actual number rather than an empty result.
+ * Why one pinned endpoint can't be used, or null if it can. Existence aside,
+ * the checks ARE the pipeline's: `airportFilterFailure` decides, and this
+ * function only words the failure — so the refusal prose can never claim a
+ * field is fine that the pipeline would silently drop, or vice versa.
  */
 function checkFixedEndpoint(
   ident: string,
   role: "departure" | "arrival",
   index: AirportIndex,
-  c: ReturnType<typeof resolveBrief>,
+  c: ResolvedConstraints,
 ): string | null {
   const airport = index.byIdent(ident);
   if (!airport) {
     return `${ident} isn't in the airport database — pick ${role === "departure" ? "a departure" : "an arrival"} from the list.`;
   }
 
-  const aircraft = CATEGORY_PHRASE[c.aircraft.category];
+  const failure = airportFilterFailure(airport, c);
+  if (!failure) return null;
+
+  const aircraft = categoryPhrase(c.aircraft.category);
   const where = `${airport.name} (${airport.ident})`;
-  const rwyFt = c.pavedRwyOnly ? airport.longest_paved_rwy_ft : airport.longest_rwy_ft;
-  if (rwyFt < c.minRunwayFt) {
-    return c.pavedRwyOnly && airport.longest_paved_rwy_ft === 0
-      ? `${where} has no paved runway — ${aircraft} needs ${ft(c.minRunwayFt)} of pavement.`
-      : `The longest ${c.pavedRwyOnly ? "paved " : ""}runway at ${where} is ${ft(rwyFt)} — ${aircraft} needs ${ft(c.minRunwayFt)}.`;
+  switch (failure.kind) {
+    case "no_paved_runway":
+      return `${where} has no paved runway — ${aircraft} needs ${ft(c.minRunwayFt)} of pavement.`;
+    case "short_runway":
+      return `The longest ${c.pavedRwyOnly ? "paved " : ""}runway at ${where} is ${ft(failure.rwyFt)} — ${aircraft} needs ${ft(c.minRunwayFt)}.`;
+    case "no_instrument_procedures":
+      return `${where} has no published instrument procedures — ${aircraft} needs an airport with approaches, SIDs and STARs.`;
   }
-
-  if (c.ifrCapableOnly && !airport.ifr_capable) {
-    return `${where} has no published instrument procedures — ${aircraft} needs an airport with approaches, SIDs and STARs.`;
-  }
-
-  return null;
 }
 
 /**
@@ -324,7 +324,7 @@ async function stationWeather(
   chains: CandidateChain[],
 ): Promise<Map<string, AirportWeather>> {
   if (!provider) return new Map();
-  const idents = [...new Set(chains.flatMap((c) => c.airports.map((a) => a.ident)))];
+  const idents = chainIdents(chains);
   try {
     return await provider.metars(idents);
   } catch {
@@ -361,15 +361,17 @@ export function demoteBelowMinima(
  * most three model calls. The chosen chain's pool travels back with the choice
  * (its relaxed notes and weather belong to the flight).
  */
-async function chooseWithLlm(
-  brief: Brief,
-  pool: Pool,
-  aircraft: AircraftProfile,
-  rules: Rules,
-  client: LlmClient,
-  excludeRecent: string[],
-  requestReroll: (rejected: Pool) => Promise<Pool | null>,
-): Promise<{ choice: Choice; pool: Pool }> {
+async function chooseWithLlm(input: {
+  brief: Brief;
+  pool: Pool;
+  aircraft: AircraftProfile;
+  rules: Rules;
+  client: LlmClient;
+  excludeRecent: string[];
+  requestReroll: (rejected: Pool) => Promise<Pool | null>;
+}): Promise<{ choice: Choice; pool: Pool }> {
+  const { brief, aircraft, rules, client, excludeRecent, requestReroll } = input;
+  let { pool } = input;
   let previousError: string | undefined;
   let rerollUsed = false;
   let callsLeft = MAX_LLM_ATTEMPTS;
@@ -487,39 +489,29 @@ function fallbackChoice(chains: CandidateChain[]): Choice {
 }
 
 /**
- * Authoritative enrichment — all numbers come from our libs, not the model.
- * Builds one FlightLeg per hop in the chosen chain. Distance, block time, and
- * cruise level are computed per leg (VFR altitude is track-dependent); the
- * flight's `est_block_min` is the sum across legs (each carries the aircraft's
- * overhead), and the top-level `cruise_level` mirrors the first leg for the
- * single-line readout.
+ * One FlightLeg per hop of the chosen chain — the per-leg math. Distance,
+ * block time, and cruise level are computed per leg (VFR altitude is
+ * track-dependent). Scenic waypoints (VFR only) are resolved against the
+ * navaid dataset and each leg's corridor, off-course ones dropped — IFR
+ * routing is SimBrief's job, so non-VFR legs carry none. Per-leg tour notes
+ * are clamped to the actual legs: extras dropped, gaps left noteless (model
+ * prose is decoration here — never worth failing a flight over).
  */
-function enrich(
+function buildLegs(
   brief: Brief,
   aircraft: AircraftProfile,
   rules: Rules,
   choice: Choice,
-  relaxed: string[],
-  weather: Map<string, AirportWeather>,
-  now: Date,
   navaids: readonly Navaid[],
-): Flight {
+): FlightLeg[] {
   const chainLegs = choice.chain.legs;
-  const singleLeg = chainLegs.length === 1;
-
-  // Scenic waypoints (VFR only): resolve the model's flat list against the
-  // navaid dataset and each leg's corridor; off-course ones are dropped.
-  // IFR routing is SimBrief's job, so non-VFR legs carry none.
   const waypointsByLeg =
     rules === "VFR"
       ? assignWaypoints(choice.waypoints, chainLegs, navaids)
       : chainLegs.map(() => []);
-
-  // Per-leg tour notes, clamped to the actual legs: extras dropped, gaps left
-  // noteless. Model prose is decoration here — never worth failing a flight over.
   const notes = brief.tour ? choice.legNotes.slice(0, chainLegs.length) : [];
 
-  const legs: FlightLeg[] = chainLegs.map((leg, i) => {
+  return chainLegs.map((leg, i) => {
     const o = leg.origin;
     const d = leg.destination;
     const distNm = Math.round(greatCircleNm(o, d));
@@ -534,6 +526,8 @@ function enrich(
       from_lon: o.lon,
       to_lat: d.lat,
       to_lon: d.lon,
+      from_elev_ft: o.elev_ft,
+      to_elev_ft: d.elev_ft,
       dist_nm: distNm,
       cruise_level: cruiseLevelFor(rules, aircraft, distNm, track),
       block_min: Math.round(estBlockMin(distNm, aircraft)),
@@ -541,19 +535,54 @@ function enrich(
       waypoints: waypointsByLeg[i] ?? [],
     };
   });
+}
 
+/** Templated overview/why-this for the algorithmic fallback (no model prose). */
+function fallbackProse(
+  brief: Brief,
+  rules: Rules,
+  legs: FlightLeg[],
+  totalNm: number,
+): { overview: string; why_this: string } {
+  const route = [legs[0]!.from_icao, ...legs.map((l) => l.to_icao)].join(" → ");
+  const overview =
+    legs.length === 1
+      ? `A ${totalNm} NM ${rules} hop from ${legs[0]!.from_name} (${legs[0]!.from_icao}) to ${legs[0]!.to_name} (${legs[0]!.to_icao}).`
+      : `A ${legs.length}-leg ${rules} ${brief.tour ? "tour" : "trip"} — ${route} — ${totalNm} NM in total.`;
+  const why_this = `Best ranked match for a ${brief.timeBand} ${brief.aircraft.replace("_", " ")} brief in ${brief.region.replace("_", " ")}.`;
+  return { overview, why_this };
+}
+
+/**
+ * Authoritative enrichment — all numbers come from our libs, not the model.
+ * `buildLegs` does the per-leg math and `fallbackProse` templates the prose
+ * when the model wrote none; this assembles the Flight: totals (the flight's
+ * `est_block_min` is the sum across legs — each carries the aircraft's
+ * overhead; `cruise_level` mirrors the first leg for the single-line readout),
+ * the tour title, and the per-stop weather/facilities/golden-hour context.
+ */
+function enrich(input: {
+  brief: Brief;
+  aircraft: AircraftProfile;
+  rules: Rules;
+  choice: Choice;
+  relaxed: RelaxationStep[];
+  weather: Map<string, AirportWeather>;
+  now: Date;
+  navaids: readonly Navaid[];
+}): Flight {
+  const { brief, aircraft, rules, choice, relaxed, weather, now, navaids } = input;
+
+  const legs = buildLegs(brief, aircraft, rules, choice, navaids);
   const blockMin = Math.round(
     legs.reduce((sum, leg) => sum + estBlockMin(leg.dist_nm, aircraft), 0),
   );
   const totalNm = legs.reduce((sum, leg) => sum + leg.dist_nm, 0);
-  const route = choice.chain.airports.map((a) => a.ident).join(" → ");
 
-  const overview =
+  const { overview, why_this } =
     choice.source === "fallback"
-      ? singleLeg
-        ? `A ${totalNm} NM ${rules} hop from ${legs[0]!.from_name} (${legs[0]!.from_icao}) to ${legs[0]!.to_name} (${legs[0]!.to_icao}).`
-        : `A ${legs.length}-leg ${rules} ${brief.tour ? "tour" : "trip"} — ${route} — ${totalNm} NM in total.`
-      : choice.overview;
+      ? fallbackProse(brief, rules, legs, totalNm)
+      : { overview: choice.overview, why_this: choice.why_this };
 
   // Tour title: the model's, or an honest endpoint-derived template ("Oban to
   // Sumburgh") when the model gave none / the fallback picked.
@@ -561,10 +590,6 @@ function enrich(
     ? choice.tourName ||
       `${legs[0]!.from_name} to ${legs[legs.length - 1]!.to_name}`
     : undefined;
-  const why_this =
-    choice.source === "fallback"
-      ? `Best ranked match for a ${brief.timeBand} ${brief.aircraft.replace("_", " ")} brief in ${brief.region.replace("_", " ")}.`
-      : choice.why_this;
 
   // Live weather in stop order (origin, then each arrival) — stations only.
   const stops = choice.chain.airports;

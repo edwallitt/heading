@@ -1,19 +1,10 @@
 import { History, Trash2, X } from "lucide-react";
 import { aircraftLabel } from "../dials.js";
+import { flightStops, totalNm, unwrapLons } from "../flight.js";
 import { relativeTime, type FlightRecord } from "../history.js";
+import { COLORS } from "../theme.js";
 import type { Flight } from "../trpc.js";
 import { Button } from "./ui.js";
-
-/** Origin then each arrival — the ordered stops, same as the result card's header. */
-function stops(flight: Flight): string[] {
-  const first = flight.legs[0];
-  if (!first) return [];
-  return [first.from_icao, ...flight.legs.map((l) => l.to_icao)];
-}
-
-function totalNm(flight: Flight): number {
-  return Math.round(flight.legs.reduce((sum, l) => sum + l.dist_nm, 0));
-}
 
 /**
  * A 44×26 px trace of the actual route, from the leg coordinates every stored
@@ -26,10 +17,11 @@ function RouteGlyph({ flight }: { flight: Flight }) {
   const first = legs[0];
   if (!first) return null;
 
-  const pts: [number, number][] = [
+  // Unwrapped so a dateline-crossing route traces the short way, like the map.
+  const pts: [number, number][] = unwrapLons([
     [first.from_lon, first.from_lat],
     ...legs.map((l): [number, number] => [l.to_lon, l.to_lat]),
-  ];
+  ]);
   // Local equirectangular projection: fine at route scale, and a glyph.
   const meanLat = pts.reduce((s, p) => s + p[1], 0) / pts.length;
   const k = Math.cos((meanLat * Math.PI) / 180);
@@ -58,13 +50,13 @@ function RouteGlyph({ flight }: { flight: Flight }) {
       <polyline
         points={xy.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ")}
         fill="none"
-        stroke="#EC5FA4"
+        stroke={COLORS.course}
         strokeWidth={1.5}
         strokeLinejoin="round"
         opacity={0.9}
       />
-      <circle cx={x0} cy={y0} r={2} fill="#0E1419" stroke="#8696A3" strokeWidth={1} />
-      <circle cx={x1} cy={y1} r={2} fill="#EC5FA4" />
+      <circle cx={x0} cy={y0} r={2} fill={COLORS.ink} stroke={COLORS.mute} strokeWidth={1} />
+      <circle cx={x1} cy={y1} r={2} fill={COLORS.course} />
     </svg>
   );
 }
@@ -114,7 +106,7 @@ export function FlightHistory({
 
       <ul className="divide-y divide-line">
         {records.map((r) => {
-          const chain = stops(r.flight);
+          const chain = flightStops(r.flight).map((s) => s.icao);
           const active = r.id === activeId;
           return (
             <li key={r.id} className="flex items-stretch">

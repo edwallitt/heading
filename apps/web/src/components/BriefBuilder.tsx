@@ -6,9 +6,9 @@ import {
   RULES_OPTIONS,
   TIME_OPTIONS,
   VIBE_OPTIONS,
-  aircraftDisabledReason,
-  legsDisabledReason,
-  timeDisabledReason,
+  aircraftUnavailableReason,
+  legsUnavailableReason,
+  timeUnavailableReason,
   type DialOption,
   type LegChoice,
 } from "../dials.js";
@@ -93,61 +93,42 @@ export function BriefBuilder({
   canGenerate,
   isPending,
 }: BriefBuilderProps) {
-  const { dials, viability, maxLegs } = options;
+  const { dials } = options;
   const hints = endpointHints(draft);
 
+  // Disabled state and its explanation are one fact — dials.ts owns the
+  // viability reading (shared with surprise-me), the builder just renders it.
   const timeItems: DialItem<Brief["timeBand"]>[] = present(
     TIME_OPTIONS,
     dials.timeBand,
   ).map((o) => {
-    const disabled = draft.aircraft ? !viability[draft.aircraft][o.value] : false;
-    return {
-      ...o,
-      disabled,
-      reason: disabled && draft.aircraft
-        ? timeDisabledReason(o.value, draft.aircraft)
-        : undefined,
-    };
+    const reason = timeUnavailableReason(options, o.value, draft.aircraft);
+    return { ...o, disabled: reason !== undefined, reason };
   });
 
   const aircraftItems: DialItem<Brief["aircraft"]>[] = present(
     AIRCRAFT_OPTIONS,
     dials.aircraft,
   ).map((o) => {
-    const disabled = draft.timeBand ? !viability[o.value][draft.timeBand] : false;
-    return {
-      ...o,
-      disabled,
-      reason: disabled && draft.timeBand
-        ? aircraftDisabledReason(o.value, draft.timeBand)
-        : undefined,
-    };
+    const reason = aircraftUnavailableReason(options, o.value, draft.timeBand);
+    return { ...o, disabled: reason !== undefined, reason };
   });
 
-  // Legs greys out only once time AND aircraft are chosen (max legs depends on
-  // both). Picking legs first leaves them all enabled; the server's no-flight
-  // path catches any combination that still can't be filled. Tour is exempt
-  // from the cap: its legs are each a full single-hop band, so it's viable
-  // wherever the time×aircraft cell itself is (which the other dials gate).
+  // Tour is exempt from the legs cap: its legs are each a full single-hop
+  // band, so it's viable wherever the time×aircraft cell itself is (which the
+  // other dials gate).
   const legItems: DialItem<LegChoice>[] = present(LEG_OPTIONS, [
     ...dials.legCount.map(String),
     ...(options.tourLegs ? ["tour"] : []),
   ]).map((o) => {
     if (o.value === "tour") return o;
-    const n = Number(o.value);
-    const capped =
-      draft.timeBand && draft.aircraft
-        ? maxLegs[draft.aircraft][draft.timeBand]
-        : undefined;
-    const disabled = capped !== undefined && n > capped;
-    return {
-      ...o,
-      disabled,
-      reason:
-        disabled && draft.timeBand && draft.aircraft
-          ? legsDisabledReason(n, draft.timeBand, draft.aircraft)
-          : undefined,
-    };
+    const reason = legsUnavailableReason(
+      options,
+      Number(o.value),
+      draft.timeBand,
+      draft.aircraft,
+    );
+    return { ...o, disabled: reason !== undefined, reason };
   });
 
   return (
