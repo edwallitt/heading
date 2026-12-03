@@ -864,6 +864,32 @@ describe("weighted soft-rank score", () => {
   });
 });
 
+describe("beam chain extension", () => {
+  // Both ends pinned, three legs. From A the best-fitting next stop (B1, dead
+  // ahead at the band centre) can't reach the pinned arrival; B2 fits slightly
+  // worse but can. The old greedy builder took B1 and found no route at all.
+  const pinned = brief({ timeBand: "3-5hr", legCount: 3 });
+  const band = resolveBrief(pinned).distanceBand!;
+  const u = (band.minNm + band.maxNm) / 2 / 60; // band centre, in degrees
+  const [proto] = line("XX", "europe", 1);
+  const at = (ident: string, lat: number, lon: number): Airport => ({ ...proto!, ident, lat, lon });
+  const b2 = { lat: u + 0.93 * u * Math.cos(Math.PI / 3), lon: 0.93 * u * Math.sin(Math.PI / 3) };
+  const index = buildAirportIndex([
+    at("AAOO", 0, 0),
+    at("AAAA", u, 0),
+    at("BBB1", 2 * u, 0),
+    at("BBB2", b2.lat, b2.lon),
+    at("FFFF", b2.lat, b2.lon + u),
+  ]);
+
+  it("finds the route through the stop that can still reach the pinned arrival", () => {
+    const { chains } = candidateChains({ ...pinned, origin: "AAOO", destination: "FFFF" }, index);
+    expect(chains.map((c) => c.airports.map((a) => a.ident).join(">"))).toEqual([
+      "AAOO>AAAA>BBB2>FFFF",
+    ]);
+  });
+});
+
 describe("vibe-aware origin sampling", () => {
   // Ten untagged fields far from anything tagged, plus one pair at the equator
   // whose far end is the only mountain field. A 2-origin even-stride sample of

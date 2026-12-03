@@ -496,6 +496,31 @@ Known, pre-existing: pinned-departure briefs show 1/5 distinct top picks
 across seeds (one origin, best fit wins every time) — the slate still
 diversifies, so it only affects the no-model fallback.
 
+### 30. Beam-search chain extension ✅ *(shipped December 2026)*
+
+`extendChain` grew chains greedily — each next stop the best-ranked one from
+where you stand — so a pinned-arrival multi-leg trip whose best middle stop
+couldn't reach the arrival lost the whole seed. Biggin Hill → Amsterdam in 3
+legs found **no** route (a refusal); Innsbruck → Nice found 14.
+
+Now it keeps `BEAM_WIDTH` (3) partial routes per step, each extended by its
+best 3 next stops, ranked by the same keys as a single hop — anti-repeat,
+geometry (now accumulated along the route), then the weighted chain score —
+so width 1 is exactly the old greedy builder. With a pinned arrival the stop
+before the forced last hop is chosen only among fields that can reach it
+(lookahead). Tours still keep the best partial at ≥ `TOUR_MIN_LEGS`.
+
+`chainScore`'s fit term moved from total distance vs `legs × centre` to the
+**mean per-leg** fit error: the beam immediately found routes where a long
+leg and a short one cancelled out.
+
+Eval: EGKB → EHAM (3 legs) 0 → 30 routes; LOWI → LFMN 14 → 30 (fit 0.35 →
+0.18); every multi-leg/tour brief's band fit improved (e.g. Europe mountain
+tour −0.03, NA mountain 3-leg −0.07). Cost: the Caribbean tour's top-ranked
+chain repeats more across seeds (4/5 → 2/5 distinct) — a ~146-airport region
+where the beam keeps finding the same best tour; the slate still varies.
+Runtime unchanged (~1.7 s for the 35-brief grid).
+
 ## Small bug ✅ *(fixed July 2026)*
 
 `regenerating`/`retrying` were hardcoded to `false` in `apps/web/src/App.tsx`,

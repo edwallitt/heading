@@ -38,6 +38,7 @@ interface GridEntry {
   spec: string;
   tour?: boolean;
   origin?: string;
+  destination?: string;
 }
 
 /**
@@ -77,6 +78,13 @@ const GRID: GridEntry[] = [
   { spec: "airliner,long_haul,anywhere,hub,any" },
   { spec: "regional_jet,3-5hr,anywhere,coastal,any" },
   { spec: "small_prop,1hr,anywhere,mountain,any" },
+  // Multi-leg with both ends pinned — the greedy builder's weak spot (a middle
+  // stop that can't reach the arrival kills the seed) — plus more chain briefs.
+  { spec: "small_prop,2hr,europe,any,any,2", origin: "EGKB", destination: "LFOB" },
+  { spec: "small_prop,3-5hr,europe,any,any,3", origin: "EGKB", destination: "EHAM" },
+  { spec: "turboprop,3-5hr,europe,any,any,3", origin: "LOWI", destination: "LFMN" },
+  { spec: "small_prop,3-5hr,north_america,mountain,any,3" },
+  { spec: "turboprop,1hr,caribbean,oceanic,any", tour: true },
 ];
 
 /**
@@ -113,7 +121,12 @@ function printTagAudit(): void {
 }
 
 function labelOf(e: GridEntry): string {
-  return e.spec + (e.tour ? " +tour" : "") + (e.origin ? ` @${e.origin}` : "");
+  return (
+    e.spec +
+    (e.tour ? " +tour" : "") +
+    (e.origin ? ` @${e.origin}` : "") +
+    (e.destination ? ` →${e.destination}` : "")
+  );
 }
 
 function briefOf(e: GridEntry): Brief {
@@ -121,6 +134,7 @@ function briefOf(e: GridEntry): Brief {
     ...parseBrief(e.spec),
     ...(e.tour ? { tour: true } : {}),
     ...(e.origin ? { origin: e.origin } : {}),
+    ...(e.destination ? { destination: e.destination } : {}),
   };
 }
 

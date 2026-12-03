@@ -110,15 +110,15 @@ function legScore(
 /**
  * Whole-chain score on the same scale as a single pair's {@link legScore}:
  * vibe per leg, interest as twice the mean stop interest (a pair's two ends),
- * and fit of the total distance against `legs × centre`, per leg.
+ * and the MEAN per-leg fit error. (Fitting the total distance against
+ * `legs × centre` let a long leg and a short one cancel — which the beam
+ * search duly found.)
  */
 function chainScore(chain: CandidateChain, band: DistanceBand): number {
   const n = chain.legs.length;
   const interest =
     (2 * chain.airports.reduce((s, a) => s + airportInterest(a), 0)) / chain.airports.length;
-  const fit =
-    quantiseNm(Math.abs(chain.totalDistanceNm - n * bandCentre(band))) /
-    (n * ((band.maxNm - band.minNm) / 2));
+  const fit = chain.legs.reduce((s, l) => s + fitError(l.distanceNm, band), 0) / n;
   return (
     (SCORE_WEIGHTS.vibe * chain.vibeScore) / n +
     SCORE_WEIGHTS.interest * interest -
@@ -496,12 +496,33 @@ function buildChains(
 }
 
 /**
- * Greedily grow a seed pair to `legCount + 1` airports. From each endpoint, take
- * the best-ranked reachable destination not already in the chain. A dead end
- * before `minLegs` legs discards the seed (the caller tries the next one); at or
- * past `minLegs` the partial chain is kept — the tour case, where "around six
- * legs" beats a refusal. For non-tour trips `minLegs === legCount`, so a short
- * chain is never returned.
+ * Partial routes kept per step of chain extension. 1 reproduces the old greedy
+ * builder exactly (same ordering keys); 3 lets a slightly worse next stop win
+ * when it leads to a better — or any — complete route.
+ */
+const BEAM_WIDTH = 3;
+
+/** A partial chain under construction, with its accumulated hop geometry. */
+interface PartialChain {
+  airports: Airport[];
+  legs: ChainLeg[];
+  /** Summed hop geometry penalties (reversals, doubling back). */
+  geometry: number;
+}
+
+/**
+ * Grow a seed pair to `legCount + 1` airports by beam search: at each step
+ * every kept partial route is extended by its best few next stops, and the
+ * best {@link BEAM_WIDTH} partials survive — ranked by the same keys as a
+ * single hop (anti-repeat, then geometry, then the weighted chain score), so a
+ * width of 1 is exactly the old greedy builder.
+ *
+ * Pinned arrival: the last hop is forced, and the stop before it is chosen
+ * only among fields that can reach the arrival (lookahead) — greedy choice
+ * there used to strand whole seeds. A route that runs out of next stops
+ * before `minLegs` is dropped; at or past it (tours only — for other trips
+ * `minLegs === legCount`) the best such partial is kept: "around six legs"
+ * beats a refusal. Null when no route of acceptable length exists.
  */
 function extendChain(
   seed: CandidatePair,
@@ -518,43 +539,92 @@ function extendChain(
   },
 ): CandidateChain | null {
   const { legCount, minLegs, recent, seed: rngSeed, finalStop } = opts;
-  const airports: Airport[] = [seed.origin, seed.destination];
-  const legs: ChainLeg[] = [
-    { origin: seed.origin, destination: seed.destination, distanceNm: seed.distanceNm },
-  ];
-  const used = new Set<string>([seed.origin.ident, seed.destination.ident]);
+  const band = c.distanceBand;
+  if (!band) return null;
 
-  while (airports.length < legCount + 1) {
-    const from = airports[airports.length - 1]!;
-    const arrivedBy = legs[legs.length - 1]!;
-    // The last hop of a both-ends-pinned trip must land on the pinned field.
-    const forced = finalStop && airports.length === legCount ? finalStop : undefined;
-    const next = forced
-      ? forcedHop(from, forced, c, used)
-      : rankedDestinations(from, c, index, {
-          recent,
-          seed: rngSeed,
-          prevTrackDeg: initialBearingDeg(arrivedBy.origin, arrivedBy.destination),
-          priorStops: airports.slice(0, -1),
-        }).find((d) => !used.has(d.destination.ident));
-    if (!next) {
-      if (!finalStop && legs.length >= minLegs) break; // good-enough tour
-      return null; // this seed can't reach the requested length
-    }
-    used.add(next.destination.ident);
-    airports.push(next.destination);
-    legs.push({ origin: from, destination: next.destination, distanceNm: next.distanceNm });
-  }
-
-  return {
-    airports,
-    legs,
-    totalDistanceNm: legs.reduce((sum, l) => sum + l.distanceNm, 0),
-    vibeScore: legs.reduce(
+  const toChain = (p: PartialChain): CandidateChain => ({
+    airports: p.airports,
+    legs: p.legs,
+    totalDistanceNm: p.legs.reduce((sum, l) => sum + l.distanceNm, 0),
+    vibeScore: p.legs.reduce(
       (sum, l) => sum + vibeScore(c.vibeTags, l.origin, l.destination),
       0,
     ),
+  });
+  const recency = (p: PartialChain): number =>
+    p.airports.reduce((n, a) => n + (recent.has(a.ident) ? 1 : 0), 0);
+  const routeKey = (p: PartialChain): string => p.airports.map((a) => a.ident).join("|");
+  const rank = (ps: PartialChain[]): PartialChain[] => {
+    const score = new Map(ps.map((p) => [p, chainScore(toChain(p), band)]));
+    return ps.sort(
+      (a, b) =>
+        recency(a) - recency(b) ||
+        a.geometry - b.geometry ||
+        score.get(b)! - score.get(a)! ||
+        jitter(rngSeed, routeKey(a)) - jitter(rngSeed, routeKey(b)) ||
+        routeKey(a).localeCompare(routeKey(b)),
+    );
   };
+
+  let beam: PartialChain[] = [
+    {
+      airports: [seed.origin, seed.destination],
+      legs: [{ origin: seed.origin, destination: seed.destination, distanceNm: seed.distanceNm }],
+      geometry: 0,
+    },
+  ];
+  // Partials that dead-ended at an acceptable tour length, best kept last.
+  const stranded: PartialChain[] = [];
+
+  while (beam.length > 0 && beam[0]!.airports.length < legCount + 1) {
+    const next: PartialChain[] = [];
+    for (const p of beam) {
+      const from = last(p.airports);
+      const used = new Set(p.airports.map((a) => a.ident));
+      const placing = p.airports.length; // index of the stop being chosen
+      let hops: { destination: Airport; distanceNm: number; geometry: number }[];
+      if (finalStop && placing === legCount) {
+        // The last hop of a both-ends-pinned trip must land on the pinned field.
+        const hop = forcedHop(from, finalStop, c, used);
+        hops = hop ? [{ ...hop, geometry: 0 }] : [];
+      } else {
+        const arrivedBy = last(p.legs);
+        const lookahead = finalStop && placing === legCount - 1;
+        hops = rankedDestinations(from, c, index, {
+          recent,
+          seed: rngSeed,
+          prevTrackDeg: initialBearingDeg(arrivedBy.origin, arrivedBy.destination),
+          priorStops: p.airports.slice(0, -1),
+        })
+          .filter((d) => !used.has(d.destination.ident))
+          .filter(
+            (d) =>
+              !lookahead ||
+              forcedHop(d.destination, finalStop!, c, new Set([...used, d.destination.ident])) !==
+                null,
+          )
+          .slice(0, BEAM_WIDTH);
+      }
+      if (hops.length === 0) {
+        if (!finalStop && p.legs.length >= minLegs) stranded.push(p); // good-enough tour
+        continue;
+      }
+      for (const h of hops) {
+        next.push({
+          airports: [...p.airports, h.destination],
+          legs: [...p.legs, { origin: from, destination: h.destination, distanceNm: h.distanceNm }],
+          geometry: p.geometry + h.geometry,
+        });
+      }
+    }
+    beam = rank(next).slice(0, BEAM_WIDTH);
+  }
+
+  if (beam.length > 0) return toChain(beam[0]!);
+  // No full-length route: the longest acceptable partial, best-ranked among those.
+  const longest = Math.max(...stranded.map((p) => p.legs.length), 0);
+  const best = rank(stranded.filter((p) => p.legs.length === longest))[0];
+  return best ? toChain(best) : null;
 }
 
 /**
@@ -637,10 +707,10 @@ function rankedDestinations(
   c: ResolvedConstraints,
   index: AirportIndex,
   ctx: HopContext = { recent: new Set() },
-): DestinationCandidate[] {
+): (DestinationCandidate & { geometry: number })[] {
   const band = c.distanceBand;
   if (!band) return [];
-  const out = destinationsInBand(origin, c, index);
+  const candidates = destinationsInBand(origin, c, index);
 
   // Geometry penalty (soft, never a filter): +1 for a hop that flies back the
   // way the chain came (>90° off the arriving track), +1 for one landing
@@ -662,7 +732,9 @@ function rankedDestinations(
   // Fresh next hops first (anti-repeat), then journey-shaped ones, then the
   // weighted score (vibe + destination interest − band-fit error; the origin
   // is fixed, so only the destination's interest counts), seeded jitter,
-  // ident. Every optional signal degrades to 0.
+  // ident. Every optional signal degrades to 0. Each candidate carries its
+  // geometry penalty so the chain beam can accumulate it.
+  const out = candidates.map((d) => ({ ...d, geometry: geometryPenalty(d.destination) }));
   const score = new Map<Airport, number>();
   for (const d of out) {
     score.set(d.destination, legScore(d.vibeScore, [d.destination], d.distanceNm, band));
@@ -671,7 +743,7 @@ function rankedDestinations(
     (a, b) =>
       Number(ctx.recent.has(a.destination.ident)) -
         Number(ctx.recent.has(b.destination.ident)) ||
-      geometryPenalty(a.destination) - geometryPenalty(b.destination) ||
+      a.geometry - b.geometry ||
       score.get(b.destination)! - score.get(a.destination)! ||
       jitter(ctx.seed, a.destination.ident) - jitter(ctx.seed, b.destination.ident) ||
       a.destination.ident.localeCompare(b.destination.ident),
