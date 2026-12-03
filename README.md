@@ -208,6 +208,8 @@ Sanity-check the pipeline from the terminal (from `apps/server`):
 pnpm --filter @heading/server try-brief "turboprop,45min,europe,mountains,VFR"  # constraints → candidate pairs
 pnpm --filter @heading/server generate  "turboprop,45min,europe,mountains,VFR"  # full dispatch (needs the key for prose)
 pnpm --filter @heading/server export    "turboprop,45min,europe,mountains,VFR"  # write a .pln locally
+pnpm --filter @heading/server eval-ranking --save .out/base.json     # pool/slate quality over a fixed brief grid
+pnpm --filter @heading/server eval-ranking --compare .out/base.json  # …and the deltas after a ranking/data change
 ```
 
 The baked airport/navaid datasets are regenerated with `build-airports` and
@@ -215,7 +217,9 @@ The baked airport/navaid datasets are regenerated with `build-airports` and
 GeoJSON used for the coastal vibe are git-ignored; the generated JSON is
 committed). `build-airports` needs `airports.csv` and `runways.csv` placed in
 `apps/server/data/raw/` by hand; it downloads `airport-frequencies.csv` itself
-on first run, the same way `build-navaids` fetches its CSV.
+on first run, the same way `build-navaids` fetches its CSV. It also fetches the
+AWS Terrain Tiles behind the mountain vibe (~2,600 tiles, ~180 MB, cached in
+`data/raw/terrain/`) on first run; later bakes reuse the cache.
 
 ---
 

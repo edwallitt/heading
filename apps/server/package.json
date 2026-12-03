@@ -16,7 +16,8 @@
     "build-navaids": "tsx scripts/build-navaids.ts",
     "try-brief": "tsx scripts/try-brief.ts",
     "generate": "tsx scripts/generate.ts",
-    "export": "tsx scripts/export.ts"
+    "export": "tsx scripts/export.ts",
+    "eval-ranking": "tsx scripts/eval-ranking.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.107.0",

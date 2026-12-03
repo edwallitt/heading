@@ -28,7 +28,7 @@ export type Region =
 
 /**
  * Vibe tags. "mountain"/"coastal"/"urban"/"hub"/"oceanic" are computed at build
- * time (cheap heuristics — §4); "notable" is a curated tag applied at load from
+ * time (heuristics — §4; "mountain" from baked terrain relief); "notable" is a curated tag applied at load from
  * a hand-written list (data/notable.ts). Additive per airport.
  *
  * "hub" and "oceanic" are the *operational* vibes (§3 reserved a slot for them):
@@ -134,6 +134,12 @@ export interface Airport {
   rwy_surface: RunwaySurface;
   /** Published COM frequencies, at most one per type (the first published). */
   freqs: AirportFrequency[];
+  /**
+   * Terrain relief (ft): the highest ground within 10 NM minus field elevation,
+   * floored at 0. Baked from AWS Terrain Tiles (~1 km DEM); drives the
+   * "mountain" tag — "mountains around you", not "high up".
+   */
+  relief_ft: number;
   vibe_tags: VibeTag[];
 }
 

@@ -44,6 +44,7 @@ function line(
       rwy_lighted: false,
       rwy_surface: "asphalt",
       freqs: [],
+      relief_ft: 0,
       vibe_tags: [...vibe],
     });
   }
@@ -126,6 +127,7 @@ describe("candidatePairs soft ranking", () => {
       rwy_lighted: false,
       rwy_surface: "asphalt",
       freqs: [],
+      relief_ft: 0,
       vibe_tags: vibe,
     });
     const index = buildAirportIndex([
@@ -164,6 +166,7 @@ describe("candidatePairs soft ranking", () => {
         rwy_lighted: false,
         rwy_surface: "asphalt",
         freqs: [],
+        relief_ft: 0,
         vibe_tags,
       });
       const index = buildAirportIndex([
@@ -207,6 +210,7 @@ function spacedLine(prefix: string, count: number, stepNm: number): Airport[] {
     rwy_lighted: false,
     rwy_surface: "asphalt",
     freqs: [],
+    relief_ft: 0,
     vibe_tags: [] as VibeTag[],
   }));
 }
@@ -237,6 +241,7 @@ describe("jet airport hard filters", () => {
     rwy_lighted: false,
     rwy_surface: "asphalt",
     freqs: [],
+    relief_ft: 0,
     vibe_tags: [],
     ...over,
   });
@@ -408,6 +413,7 @@ describe("server-side anti-repeat (#3)", () => {
       rwy_lighted: false,
       rwy_surface: "asphalt",
       freqs: [],
+      relief_ft: 0,
       vibe_tags: vibe,
     });
     const index = buildAirportIndex([

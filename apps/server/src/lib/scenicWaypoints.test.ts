@@ -25,6 +25,7 @@ const apt = (ident: string, lat: number, lon: number): Airport => ({
   rwy_lighted: false,
   rwy_surface: "asphalt",
   freqs: [],
+  relief_ft: 0,
   vibe_tags: [],
 });
 

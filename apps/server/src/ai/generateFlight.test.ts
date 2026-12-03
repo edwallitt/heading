@@ -39,6 +39,7 @@ function line(
       rwy_lighted: true,
       rwy_surface: "asphalt",
       freqs: [{ type: "TWR", mhz: 118.5 }],
+      relief_ft: 0,
       vibe_tags: [...vibe],
     });
   }
@@ -436,6 +437,7 @@ describe("generateFlight — live weather + golden hour", () => {
       rwy_lighted: false,
       rwy_surface: "asphalt",
       freqs: [],
+      relief_ft: 0,
         vibe_tags: [] as VibeTag[],
       })),
     );
@@ -468,6 +470,7 @@ describe("demoteBelowMinima", () => {
       rwy_lighted: false,
       rwy_surface: "asphalt" as const,
       freqs: [],
+      relief_ft: 0,
       vibe_tags: [] as VibeTag[],
     }));
     return { airports, legs: [], totalDistanceNm: 0, vibeScore: 0 };
@@ -514,6 +517,7 @@ describe("generateFlight — multi-leg", () => {
       rwy_lighted: false,
       rwy_surface: "asphalt",
       freqs: [],
+      relief_ft: 0,
       vibe_tags: [] as VibeTag[],
     })),
   );

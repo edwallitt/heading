@@ -331,6 +331,69 @@ existing glass-cockpit system — no new colours, no new faces:
   line origin→destination (~1.4 s ease-out) as the card arrives, by extending
   the GeoJSON source per frame; skipped entirely under reduced motion.
 
+---
+
+## From the December 2026 recommendation-engine review
+
+### 23. Ranking eval harness ✅ *(shipped December 2026)*
+
+`scripts/eval-ranking.ts` (`pnpm --filter @heading/server eval-ranking`) runs a
+fixed grid of 27 briefs × 5 seeds through the exact pool → slate path
+`generateFlight` uses (`POOL_LIMIT`/`SLATE_SIZE` are exported from it so the
+harness can't drift) and reports what the model gets to choose from: pool
+size (min over seeds), distinct departures and countries in the slate, vibe
+hit rate on leg destinations, notable share, band-centre fit, relaxation
+counts. `--save <file>` / `--compare <file>` give before/after deltas;
+`--filter <text>` narrows the grid. Deterministic, offline, no model calls,
+<1 s. Metrics live in `scripts/lib/rankingMetrics.ts` (unit-tested).
+
+It also prints a **tag audit**: known mountain fields vs high-but-flat
+counter-examples. Note the truth set is the one the mountain threshold was
+calibrated on — it guards against regressions, it doesn't independently
+validate the tag. Grid labels are the comparison join key: append entries,
+don't edit existing ones.
+
+### 24. Mountain vibe from terrain relief ✅ *(shipped December 2026)*
+
+The `elev > 3,000 ft` proxy tagged flat plateaus (Ankara, Amarillo,
+Johannesburg) and missed the Alpine valley fields that *are* mountain flying —
+Innsbruck (1,907 ft), Sion, Lugano, Salzburg, Bolzano. Europe had 28 mountain
+fields; a small-prop 1 hr Europe mountain brief could find as few as 7 trips,
+and the mountain tour dropped the vibe on 2 of 5 seeds.
+
+Now `build-airports` bakes `Airport.relief_ft` — highest terrain within 10 NM
+minus the field's elevation — from the public AWS Terrain Tiles (terrarium
+PNGs, z7 ≈ 1 km pixels; `scripts/lib/terrain.ts`, with a dependency-free PNG
+decoder in `scripts/lib/png.ts`). "mountain" = `relief_ft ≥ 3,000`.
+
+Decisions worth keeping:
+
+- **10 NM / 3,000 ft.** At 2,500 ft single hills next to flat fields crept in
+  (Pisa, Ghedi, Karlsruhe); at 15 NM distant ranges did (Madrid's
+  Guadarrama). Truth-set recall 21/21, counter-examples 0/7. Small islands
+  with one peak (Saba, Nuuk) fall below — they read as oceanic/coastal anyway.
+- **Baseline = max(listed elevation, DEM at the field).** OurAirports has ~90
+  blank elevations (baked as 0, mostly Australian/Chinese plateau strips) and
+  outright errors (Shigatse listed at 3,782 ft, really ~12,400). Measured from
+  sea level those read as mountains. `elev_ft` itself is left as listed — it's
+  printed on the card and in the `.pln`, and correcting it is a separate call.
+- **Despiking.** The tiles carry rare single-pixel artefacts (a 4,000 m spike
+  in the sea off Roxas, Philippines). Any pixel more than 1,000 m above all
+  eight neighbours is clamped to the highest neighbour.
+- **Tile cache.** ~2,600 tiles (~180 MB) auto-fetched into the gitignored
+  `data/raw/terrain/` on first bake, like the frequencies CSV; later bakes make
+  no network calls.
+
+Result: 1,095 → 1,552 mountain fields (Europe 28 → ~270). Eval: Europe
+mountain pool min 7 → 30, Asia 10 → 25, mountain tour vibe hits 60% → 100%
+with no relaxation. **Cost:** slate departure diversity fell on dense mountain
+briefs (Europe turboprop mountain 12.0 → 4.6 distinct departures, South
+America small-prop 12.0 → 6.0): `buildChains` takes seeds in rank order and
+stops at the pool limit, so one alpine origin with dozens of mountain
+destinations fills the pool. Needs a per-origin cap/round-robin when seeding
+the pool — next up alongside slate backfill (#3 of the review) and
+vibe-aware origin sampling.
+
 ## Small bug ✅ *(fixed July 2026)*
 
 `regenerating`/`retrying` were hardcoded to `false` in `apps/web/src/App.tsx`,

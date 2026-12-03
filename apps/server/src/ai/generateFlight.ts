@@ -33,10 +33,10 @@ import { modelOutputSchema, type ModelPick } from "./schema.js";
 /** Number of model attempts before the algorithmic fallback fires. */
 const MAX_LLM_ATTEMPTS = 2;
 
-/** Candidates built and ranked before slate selection. */
-const POOL_LIMIT = 30;
-/** Diverse slate size actually shown to the model. */
-const SLATE_SIZE = 12;
+/** Candidates built and ranked before slate selection. Exported for the eval harness. */
+export const POOL_LIMIT = 30;
+/** Diverse slate size actually shown to the model. Exported for the eval harness. */
+export const SLATE_SIZE = 12;
 
 export type GenerateFlightResult =
   | { status: "ok"; flight: Flight }

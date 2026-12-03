@@ -18,6 +18,7 @@ const apt = (ident: string, vibe_tags: Airport["vibe_tags"] = []): Airport => ({
   rwy_lighted: false,
   rwy_surface: "asphalt",
   freqs: [],
+  relief_ft: 0,
   vibe_tags,
 });
 

@@ -4,10 +4,12 @@
  *
  * Run with: pnpm --filter server build-airports
  *
- * Reads the raw CSVs from apps/server/data/raw/ (you place them there — this
- * script never fetches over the network). Filters to real, open, ICAO-identified
- * airports with a usable runway, computes coarse vibe tags and a region, and
- * prints an in/out + per-region + per-vibe summary.
+ * Reads the raw CSVs from apps/server/data/raw/ (you place airports/runways
+ * there; frequencies and terrain tiles are auto-fetched into the same gitignored
+ * directory when absent, so a re-bake with a warm cache makes no network calls).
+ * Filters to real, open, ICAO-identified airports with a usable runway, bakes
+ * terrain relief, computes vibe tags and a region, and prints an in/out +
+ * per-region + per-vibe summary.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -30,6 +32,7 @@ import { headerIndex, parseCsv } from "./lib/csv.js";
 import { isOceanic } from "./lib/oceanic.js";
 import { resolveRegion } from "./lib/regions.js";
 import { isPavedSurface, normaliseSurface } from "./lib/surface.js";
+import { fetchTiles, TerrainSampler, tilesFor, tileSortKey } from "./lib/terrain.js";
 
 const RAW_DIR = fileURLToPath(new URL("../data/raw/", import.meta.url));
 const OUT_PATH = fileURLToPath(
@@ -40,6 +43,8 @@ const AIRPORTS_CSV = RAW_DIR + "airports.csv";
 const RUNWAYS_CSV = RAW_DIR + "runways.csv";
 const FREQUENCIES_CSV = RAW_DIR + "airport-frequencies.csv";
 const COASTLINE_GEOJSON = RAW_DIR + "ne_10m_coastline.geojson";
+/** AWS Terrain Tiles cache (~250 MB at z7, fetched on first bake). */
+const TERRAIN_DIR = RAW_DIR + "terrain/";
 
 /** Frequencies are auto-downloaded when absent (same pattern as build-navaids). */
 const FREQUENCIES_URL =
@@ -53,7 +58,14 @@ const ALLOWED_TYPES = new Set([
 const ICAO_RE = /^[A-Z]{4}$/;
 
 // Vibe heuristics (§4).
-const MOUNTAIN_MIN_ELEV_FT = 3000;
+// "mountain": terrain rising ≥ 3,000 ft above the field within 10 NM. Replaces
+// the old elevation > 3,000 ft proxy, which tagged flat high plateaus (Ankara,
+// Amarillo, Johannesburg) and missed the Alpine valley fields that define
+// mountain flying (Innsbruck 1,907 ft, Sion, Lugano, Bolzano). Calibrated
+// Dec 2026: at 2,500 ft single hills by flat fields crept in (Pisa, Ghedi);
+// 15 NM pulled in distant ranges (Madrid's Guadarrama).
+const MOUNTAIN_RADIUS_NM = 10;
+const MOUNTAIN_MIN_RELIEF_FT = 3000;
 // "coastal": within this many NM of an ocean coastline (Natural Earth 10m).
 // Replaces the old elevation-≤50ft proxy (#6) — trustworthy for cliff-top
 // coastal fields and no longer fooled by low inland river valleys. 15 NM keeps
@@ -240,7 +252,7 @@ async function ensureFrequencies(): Promise<void> {
 interface VibeInput {
   lat: number;
   lon: number;
-  elevFt: number;
+  reliefFt: number;
   isoCountry: string;
   isoRegion: string;
   ifrCapable: boolean;
@@ -248,13 +260,13 @@ interface VibeInput {
 }
 
 /**
- * Vibe tags: the scenery-led three (elevation, distance-to-coast, major-city
- * proximity) plus the two operational ones (§3's reserved slot) — "hub" for
- * busy instrument fields and "oceanic" for island operations.
+ * Vibe tags: the scenery-led three (terrain relief, distance-to-coast,
+ * major-city proximity) plus the two operational ones (§3's reserved slot) —
+ * "hub" for busy instrument fields and "oceanic" for island operations.
  */
 function vibeTags(a: VibeInput, coast: CoastlineIndex): VibeTag[] {
   const tags: VibeTag[] = [];
-  if (a.elevFt > MOUNTAIN_MIN_ELEV_FT) tags.push("mountain");
+  if (a.reliefFt >= MOUNTAIN_MIN_RELIEF_FT) tags.push("mountain");
   if (distanceToCoastNm(coast, a.lat, a.lon) <= COASTAL_MAX_DIST_NM) {
     tags.push("coastal");
   }
@@ -267,6 +279,34 @@ function vibeTags(a: VibeInput, coast: CoastlineIndex): VibeTag[] {
   if (a.ifrCapable && a.longestRwyFt >= HUB_MIN_RWY_FT) tags.push("hub");
   if (isOceanic(a.isoCountry, a.isoRegion)) tags.push("oceanic");
   return tags;
+}
+
+/**
+ * Set each airport's `relief_ft` from the terrain tiles, fetching any missing
+ * tiles first. Airports are visited in tile order so the sampler's decoded-tile
+ * cache stays warm (~1 min for the full set).
+ *
+ * Relief is measured from max(listed elevation, DEM at the field). OurAirports
+ * has ~90 blank elevations (baked as 0 — mostly Australian and Chinese plateau
+ * strips) and some plain errors (Shigatse listed at 3,782 ft, really ~12,400);
+ * measuring those from sea level would tag flat plateaus as mountains.
+ */
+async function bakeRelief(airports: Airport[]): Promise<void> {
+  const tiles = tilesFor(airports, MOUNTAIN_RADIUS_NM);
+  let fetched: number;
+  try {
+    fetched = await fetchTiles(tiles, TERRAIN_DIR);
+  } catch (err) {
+    fail(`Terrain tile download failed (re-run to resume): ${(err as Error).message}`);
+  }
+  console.log(`[build-airports] terrain: ${tiles.length} tiles (${fetched} fetched)`);
+
+  const sampler = new TerrainSampler(TERRAIN_DIR);
+  const ordered = [...airports].sort((a, b) => tileSortKey(a).localeCompare(tileSortKey(b)));
+  for (const a of ordered) {
+    const base = Math.max(a.elev_ft, sampler.pointElevationFt(a));
+    a.relief_ft = Math.max(0, Math.round(sampler.maxElevationFt(a, MOUNTAIN_RADIUS_NM) - base));
+  }
 }
 
 async function main(): Promise<void> {
@@ -292,6 +332,8 @@ async function main(): Promise<void> {
     region: 0,
   };
   const out: Airport[] = [];
+  // Vibe inputs per emitted row, tagged after the loop once relief is known.
+  const vibeInputs = new Map<string, Omit<VibeInput, "reliefFt">>();
 
   for (const row of rows) {
     if (row.length <= 1) continue; // skip blank lines
@@ -349,19 +391,22 @@ async function main(): Promise<void> {
       rwy_lighted: rwy.lighted,
       rwy_surface: rwy.surface,
       freqs: frequencies.get(ident) ?? [],
-      vibe_tags: vibeTags(
-        {
-          lat,
-          lon,
-          elevFt,
-          isoCountry: get(row, "iso_country"),
-          isoRegion: get(row, "iso_region"),
-          ifrCapable,
-          longestRwyFt: rwy.longestFt,
-        },
-        coastline,
-      ),
+      relief_ft: 0, // filled in below
+      vibe_tags: [],
     });
+    vibeInputs.set(ident, {
+      lat,
+      lon,
+      isoCountry: get(row, "iso_country"),
+      isoRegion: get(row, "iso_region"),
+      ifrCapable,
+      longestRwyFt: rwy.longestFt,
+    });
+  }
+
+  await bakeRelief(out);
+  for (const a of out) {
+    a.vibe_tags = vibeTags({ ...vibeInputs.get(a.ident)!, reliefFt: a.relief_ft }, coastline);
   }
 
   out.sort((a, b) => a.ident.localeCompare(b.ident));
