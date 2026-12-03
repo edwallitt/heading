@@ -776,9 +776,51 @@ function originCandidates(
   const pool = index.inRegion(c.region).filter((a) => passesAirportFilter(a, c));
   // Seeded: a shuffled sample, so successive briefs draw different corners of
   // the pool. Unseeded: the legacy even-stride slice (fully deterministic).
-  return opts.seed === undefined
-    ? sample(pool, opts.originSample)
-    : seededSample(pool, opts.originSample, opts.seed);
+  const n = opts.originSample;
+  const pick = (arr: readonly Airport[], k: number): Airport[] =>
+    opts.seed === undefined ? sample(arr, k) : seededSample(arr, k, opts.seed);
+  if (c.vibeTags.length === 0) return pick(pool, n);
+
+  // With a vibe, the vibe gates *destinations* — so a random origin with no
+  // tagged field in range is a wasted draw. For a sparse vibe (notable, ~50
+  // fields worldwide) most draws were, and the pool came up thin. Draw first
+  // from origins that can reach a match, then top up from the rest so a small
+  // reachable set still yields a full sample (the relaxation ladder and
+  // backfill see the same pool size as before).
+  const reachable = vibeReachableOrigins(pool, c, index);
+  const primary = pick(reachable, n);
+  if (primary.length >= n) return primary;
+  const taken = new Set(primary.map((a) => a.ident));
+  const rest = pool.filter((a) => !taken.has(a.ident));
+  return [...primary, ...pick(rest, n - primary.length)];
+}
+
+/**
+ * The subset of `pool` (order kept) with at least one vibe-matching,
+ * filter-passing destination inside the distance band — found by searching
+ * outward from each tagged field rather than from every origin, since tagged
+ * fields are the scarce side.
+ */
+function vibeReachableOrigins(
+  pool: readonly Airport[],
+  c: ResolvedConstraints,
+  index: AirportIndex,
+): Airport[] {
+  const band = c.distanceBand;
+  if (!band) return [];
+  const targets = index
+    .inRegion(c.region)
+    .filter(
+      (a) => passesAirportFilter(a, c) && c.vibeTags.some((t) => a.vibe_tags.includes(t)),
+    );
+  const reach = new Set<string>();
+  for (const t of targets) {
+    for (const o of index.withinBox(boundingBox(t, band.maxNm), c.region)) {
+      const d = greatCircleNm(t, o);
+      if (d >= band.minNm && d <= band.maxNm) reach.add(o.ident);
+    }
+  }
+  return pool.filter((a) => reach.has(a.ident));
 }
 
 /** One pass of the hard-filter + distance-band + soft-rank pipeline. */

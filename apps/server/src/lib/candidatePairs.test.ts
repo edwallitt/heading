@@ -813,6 +813,35 @@ describe("diverseSlate", () => {
   });
 });
 
+describe("vibe-aware origin sampling", () => {
+  // Ten untagged fields far from anything tagged, plus one pair at the equator
+  // whose far end is the only mountain field. A 2-origin even-stride sample of
+  // the ident-sorted pool would draw AA0 + AA6 and starve the vibe.
+  const fields = [
+    ...line("AA", "europe", 10),
+    ...line("ZZ", "europe", 2).map((a, i) => ({
+      ...a,
+      lat: a.lat - 50,
+      vibe_tags: i === 1 ? (["mountain"] as VibeTag[]) : [],
+    })),
+  ];
+  const index = buildAirportIndex(fields);
+
+  it("draws origins that can reach a tagged field before the rest", () => {
+    const { pairs, relaxed } = candidatePairs(brief({ vibe: "mountain" }), index, {
+      originSample: 2,
+      threshold: 1,
+    });
+    expect(relaxed).toEqual([]);
+    expect(pairs[0]).toMatchObject({ origin: { ident: "ZZ0" }, destination: { ident: "ZZ1" } });
+  });
+
+  it("leaves vibe-less sampling as it was", () => {
+    const { pairs } = candidatePairs(brief({}), index, { originSample: 2, threshold: 1 });
+    expect(pairs.every((p) => p.origin.ident.startsWith("AA"))).toBe(true);
+  });
+});
+
 describe("candidateChains per-origin cap", () => {
   // A hub with five neighbours at exactly the band centre (best fit, so its
   // seeds rank first), 72° apart so the neighbours can't pair with each other;

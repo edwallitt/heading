@@ -429,6 +429,23 @@ small-prop mountain 6.0 → 12.0, Europe mountain tour 5.8 → 11.8 — the #24
 regression recovered and then some (pre-#24 those were 12.0 / 12.0 / 7.4).
 Pool size, vibe hits and band fit unchanged.
 
+### 27. Vibe-aware origin sampling ✅ *(shipped December 2026)*
+
+The vibe gates *destinations*, but origins were 60 uniform draws from the
+region — for a sparse vibe (notable: ~50 fields worldwide) most draws had no
+tagged field in range, so the strict pool came up thin and #25's backfill
+filled half the slate with near-misses. `originCandidates` now, when a vibe
+is set, draws first from origins with at least one tagged, filter-passing
+field inside the distance band (`vibeReachableOrigins` — searched outward
+from the tagged fields, the scarce side), then tops up from the rest of the
+region so the sample size is unchanged. No vibe, or a pinned departure:
+exactly as before.
+
+Eval: Europe small-prop notable vibe hits 32% → 100%, backfill 50% → 0%;
+North America turboprop notable slate departures 8.6 → 12.0; band fit
+improved across most vibe briefs (more qualifying pairs to rank). Harness
+runtime unchanged (~1.4 s).
+
 ## Small bug ✅ *(fixed July 2026)*
 
 `regenerating`/`retrying` were hardcoded to `false` in `apps/web/src/App.tsx`,
