@@ -72,6 +72,10 @@ const GRID: GridEntry[] = [
   { spec: "airliner,long_haul,anywhere,oceanic,any" },
   { spec: "airliner,3-5hr,europe,notable,any" },
   { spec: "airliner,2hr,europe,any,any", origin: "EGLL" },
+  // Dense vibes worldwide — the expensive path for vibe-aware origin sampling.
+  { spec: "airliner,long_haul,anywhere,hub,any" },
+  { spec: "regional_jet,3-5hr,anywhere,coastal,any" },
+  { spec: "small_prop,1hr,anywhere,mountain,any" },
 ];
 
 /**

@@ -52,6 +52,13 @@ export type { RelaxationStep } from "../types.js";
  */
 const MAX_CHAINS_PER_ORIGIN = 3;
 
+/**
+ * Above this share of the origin pool carrying the vibe, vibe-aware origin
+ * sampling is skipped (see vibeReachableOrigins) — dense vibes don't need it
+ * and pay for it in latency.
+ */
+const DENSE_VIBE_SHARE = 0.25;
+
 export interface CandidatePairResult {
   pairs: CandidatePair[];
   /** What was relaxed to reach this result, in the order applied. */
@@ -813,6 +820,11 @@ function vibeReachableOrigins(
     .filter(
       (a) => passesAirportFilter(a, c) && c.vibeTags.some((t) => a.vibe_tags.includes(t)),
     );
+  // Dense vibe (hub is ~73% of the jet pool, coastal ~27% of all fields): a
+  // uniform draw already lands near a match, and the search costs O(targets ×
+  // region) — ~850 ms for a worldwide long-haul hub brief. Return everything
+  // so sampling stays uniform.
+  if (targets.length > pool.length * DENSE_VIBE_SHARE) return [...pool];
   const reach = new Set<string>();
   for (const t of targets) {
     for (const o of index.withinBox(boundingBox(t, band.maxNm), c.region)) {
