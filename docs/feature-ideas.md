@@ -64,6 +64,21 @@ Going further: Open-Meteo serves keyless winds-aloft at pressure levels, which
 fits the no-API-key rule and gives real cruise-level winds instead of surface
 wind as a proxy.
 
+*Deferred December 2026 (after #30).* Checked Open-Meteo's terms: the free
+tier fits (non-commercial; 600/min, 10k/day; many locations per request
+supported), but the data is **CC BY 4.0 — a visible credit link ("Weather
+data by Open-Meteo.com") is required wherever derived data is shown**, so
+wind-corrected block times mean a card change on web *and* iOS/macOS. Design
+worked out, if picked up: a `WindsProvider` seam like METAR (never throws,
+5 s timeout, chunk by pressure level and point count, handle single-object
+and null responses); fetch in parallel with METAR for the 30-chain pool;
+cruise altitude from the same `cruiseLevelFor` enrich uses; one wind-aware
+block-time function for legs, total, golden hour and prompt; demote chains
+whose headwind pushes block time past the band's longest calm trip (wind
+before VFR weather demotion — and note `diverseSlate` barely honours rank,
+so make it a tier there or let the prompt's wind line do the work); skip
+tours (legs flown days apart, like the tour log's no-live-weather rule).
+
 ### 5. TAFs for the golden-hour slot
 
 The golden-hour strip proposes a departure hours from now, but the weather
