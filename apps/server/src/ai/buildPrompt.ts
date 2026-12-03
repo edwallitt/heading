@@ -46,7 +46,7 @@ Return JSON ONLY — no prose, no markdown, no code fences — matching exactly:
 {"choiceIndex": <number>, "overview": <string>, "why_this": <string>, "waypoints": <string[] | omitted>, "tour_name": <string, tours only>, "leg_notes": <string[], tours only>}
 or, to reject the whole list (once): {"reroll": true, "reason": <string>}
 
-If a soft constraint was relaxed, word the overview honestly (e.g. note that the requested vibe could not be matched).`;
+If a soft constraint was relaxed, word the overview honestly (e.g. note that the requested vibe could not be matched). Some trips may be marked "relaxed:" — they miss part of the brief (listed after the exact matches to widen the choice). Prefer unmarked trips; pick a marked one only when it is clearly the better flight, and then say plainly what it doesn't match.`;
 
 const labelFor: Record<RelaxationStep, string> = {
   dropped_vibe: "the vibe filter was dropped",
@@ -85,8 +85,11 @@ function formatChainLine(
     aircraft: AircraftProfile;
     weather?: Map<string, AirportWeather> | undefined;
     navaids?: string[] | undefined;
+    /** The pool's own relaxation; steps beyond it are marked on the line. */
+    poolRelaxed: readonly RelaxationStep[];
   },
 ): string {
+  const extra = (chain.relaxed ?? []).filter((s) => !ctx.poolRelaxed.includes(s));
   const route = chain.airports
     .map((a) => {
       // For jet categories quote the paved length (what the filter used);
@@ -120,7 +123,8 @@ function formatChainLine(
     (ctx.navaids && ctx.navaids.length > 0
       ? ` · navaids: ${ctx.navaids.join(", ")}`
       : "") +
-    (notable ? ` · notable: ${notable}` : "")
+    (notable ? ` · notable: ${notable}` : "") +
+    (extra.length > 0 ? ` · relaxed: ${extra.map((s) => labelFor[s]).join("; ")}` : "")
   );
 }
 
@@ -164,7 +168,12 @@ export function buildPrompt(input: BuildPromptInput): {
 
   const chainLines = chains
     .map((chain, i) =>
-      formatChainLine(chain, i, { aircraft, weather, navaids: navaidsByChain?.[i] }),
+      formatChainLine(chain, i, {
+        aircraft,
+        weather,
+        navaids: navaidsByChain?.[i],
+        poolRelaxed: relaxed,
+      }),
     )
     .join("\n");
 

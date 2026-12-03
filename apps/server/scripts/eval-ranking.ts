@@ -17,7 +17,8 @@
  *   vibe%   slate legs landing on a field with the brief's vibe ("—" for any)
  *   notbl%  slate chains touching a curated notable field
  *   fit     leg distance from band centre, as a fraction of half-width (0 best)
- *   relaxed how many seeds relaxed each step
+ *   bkfl%   slate chains backfilled from a looser relaxation rung
+ *   relaxed how many seeds relaxed each step (the pool's primary rung)
  */
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -148,8 +149,8 @@ function row(cells: string[], widths: number[]): string {
   return cells.map((c, i) => (i === 0 ? c.padEnd(widths[i]!) : c.padStart(widths[i]!))).join("  ");
 }
 
-const HEAD = ["brief", "pool", "orig", "ctry", "vibe%", "notbl%", "fit", "relaxed"];
-const WIDTHS = [48, 9, 5, 5, 6, 7, 5, 0];
+const HEAD = ["brief", "pool", "orig", "ctry", "vibe%", "notbl%", "fit", "bkfl%", "relaxed"];
+const WIDTHS = [48, 9, 5, 5, 6, 7, 5, 6, 0];
 
 function printTable(summaries: BriefSummary[]): void {
   console.log(row(HEAD, WIDTHS));
@@ -164,6 +165,7 @@ function printTable(summaries: BriefSummary[]): void {
           pct(s.meanVibeHit),
           pct(s.meanNotable),
           num(s.meanBandFit, 2),
+          pct(s.meanBackfilled ?? null),
           " " + relaxedText(s),
         ],
         WIDTHS,
@@ -190,7 +192,8 @@ function printComparison(current: BriefSummary[], baseline: BriefSummary[]): voi
     return `${d > 0 ? "+" : ""}${d.toFixed(dp)}`;
   };
   console.log("\nΔ vs baseline (current − baseline):");
-  console.log(row(["brief", "pool", "minpool", "orig", "vibe%", "notbl%", "fit"], [48, 6, 8, 5, 6, 7, 6]));
+  const W = [48, 6, 8, 5, 6, 7, 6, 6];
+  console.log(row(["brief", "pool", "minpool", "orig", "vibe%", "notbl%", "fit", "bkfl%"], W));
   for (const s of current) {
     const b = byLabel.get(s.label);
     if (!b) {
@@ -207,8 +210,9 @@ function printComparison(current: BriefSummary[], baseline: BriefSummary[]): voi
           delta(s.meanVibeHit, b.meanVibeHit, 100, 0),
           delta(s.meanNotable, b.meanNotable, 100, 0),
           delta(s.meanBandFit, b.meanBandFit, 1, 2),
+          delta(s.meanBackfilled ?? 0, b.meanBackfilled ?? 0, 100, 0),
         ],
-        [48, 6, 8, 5, 6, 7, 6],
+        W,
       ),
     );
   }

@@ -394,6 +394,26 @@ destinations fills the pool. Needs a per-origin cap/round-robin when seeding
 the pool — next up alongside slate backfill (#3 of the review) and
 vibe-aware origin sampling.
 
+### 25. Slate backfill for thin pools ✅ *(shipped December 2026)*
+
+The relaxation ladder stopped at the first rung with ≥ 3 chains, but the model
+is shown up to 12 — so a rare vibe (notable, small prop, Europe) handed it 3–5
+trips, and anti-repeat (which demotes, never removes) had "Generate again"
+cycling the same handful.
+
+`candidateChains` now keeps the primary rung exactly as before, then tops the
+pool up to its limit from the looser rungs, appended after (never outranking a
+stricter chain), deduped by route in either direction. Each chain carries
+`relaxed` — the steps it needed. `diverseSlate` draws from the least-relaxed
+tier first, so a near-miss can't displace an exact match however novel its
+country. The prompt marks near-misses per line ("relaxed: the vibe filter was
+dropped") and asks the model to prefer unmarked trips; `Flight.relaxed` is the
+*picked* chain's steps, so the card stays honest either way.
+
+Eval: Europe small-prop notable pool 9.6 → 30, slate departures 5.4 → 11.4
+(about half the slate backfilled; every strict match still leads). Briefs
+with ≥ 12 strict matches are untouched.
+
 ## Small bug ✅ *(fixed July 2026)*
 
 `regenerating`/`retrying` were hardcoded to `false` in `apps/web/src/App.tsx`,

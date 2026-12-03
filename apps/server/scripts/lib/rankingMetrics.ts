@@ -30,6 +30,8 @@ export interface RunMetrics {
    * half-width: 0 = dead centre, 1 = on the band edge. Null without a band.
    */
   bandFit: number | null;
+  /** Share of slate chains backfilled from a looser rung than the pool's. */
+  backfilled: number;
   relaxed: RelaxationStep[];
 }
 
@@ -70,6 +72,10 @@ export function runMetrics(input: {
     vibeHit,
     notable: slate.length === 0 ? 0 : share(slate, touchesNotable),
     bandFit,
+    backfilled:
+      slate.length === 0
+        ? 0
+        : share(slate, (c) => (c.relaxed?.length ?? 0) > relaxed.length),
     relaxed: [...relaxed],
   };
 }
@@ -85,6 +91,8 @@ export interface BriefSummary {
   meanVibeHit: number | null;
   meanNotable: number;
   meanBandFit: number | null;
+  /** Optional so baselines saved before backfill existed still load. */
+  meanBackfilled?: number;
   /** How many runs relaxed each step, e.g. { dropped_vibe: 2 }. */
   relaxedCounts: Partial<Record<RelaxationStep, number>>;
 }
@@ -105,6 +113,7 @@ export function summarise(label: string, runs: readonly RunMetrics[]): BriefSumm
     meanVibeHit: meanOrNull(runs.map((r) => r.vibeHit)),
     meanNotable: mean(runs.map((r) => r.notable)),
     meanBandFit: meanOrNull(runs.map((r) => r.bandFit)),
+    meanBackfilled: mean(runs.map((r) => r.backfilled)),
     relaxedCounts,
   };
 }

@@ -188,6 +188,32 @@ describe("generateFlight — diverse slate + reroll", () => {
   });
 });
 
+describe("generateFlight — backfilled near-misses", () => {
+  // Eight fields in a line, mountain at EU2 and EU5: four strict hops (into
+  // those two), enough to clear the relaxation threshold, then backfill.
+  const fields = line("EU", "europe", 8).map((a) =>
+    a.ident === "EU2" || a.ident === "EU5" ? { ...a, vibe_tags: ["mountain" as const] } : a,
+  );
+  const mixedIndex = buildAirportIndex(fields);
+
+  it("marks backfilled trips in the prompt and reports the picked trip's relaxation", async () => {
+    const strictPick = mockClient([ok(0)]);
+    const strict = await generateFlight(brief(), { index: mixedIndex, client: strictPick.client });
+    expect(strict.status === "ok" && strict.flight.relaxed).toEqual([]);
+
+    const user = strictPick.inputs[0]!.user;
+    expect(user).toMatch(/Relaxation applied: none/);
+    const lines = user.match(/^\[\d+\] .*$/gm)!;
+    const marked = lines.filter((l) => l.includes("relaxed: the vibe filter was dropped"));
+    expect(marked.length).toBeGreaterThan(0);
+    expect(lines.slice(0, 4).some((l) => l.includes("relaxed:"))).toBe(false); // strict lead
+
+    const loosePick = mockClient([ok(lines.length - 1)]);
+    const loose = await generateFlight(brief(), { index: mixedIndex, client: loosePick.client });
+    expect(loose.status === "ok" && loose.flight.relaxed).toEqual(["dropped_vibe"]);
+  });
+});
+
 describe("generateFlight — tours", () => {
   // 8 airports ~100 NM apart: a 45-min turboprop tour walks the full 6 legs.
   const tourIndex = buildAirportIndex(line("EU", "europe", 8));

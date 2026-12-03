@@ -80,6 +80,13 @@ describe("runMetrics", () => {
     expect(runMetrics({ brief: brief("any"), band: null, pool, slate, relaxed: [] }).bandFit).toBeNull();
   });
 
+  it("counts slate chains relaxed beyond the pool's rung as backfilled", () => {
+    const strict = { ...pool[0]!, relaxed: [] };
+    const loose = { ...pool[2]!, relaxed: ["dropped_vibe" as const] };
+    const m = runMetrics({ brief: brief("mountain"), band, pool, slate: [strict, loose], relaxed: [] });
+    expect(m.backfilled).toBe(0.5);
+  });
+
   it("degrades cleanly on an empty pool", () => {
     const m = runMetrics({ brief: brief("mountain"), band, pool: [], slate: [], relaxed: [] });
     expect(m).toMatchObject({ pool: 0, slate: 0, vibeHit: null, notable: 0, bandFit: null });

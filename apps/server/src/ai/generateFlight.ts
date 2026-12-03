@@ -164,7 +164,9 @@ export async function generateFlight(
       aircraft: constraints.aircraft,
       rules: constraints.rules,
       choice,
-      relaxed: finalPool.relaxed,
+      // A backfilled chain bent more than the pool's primary rung — report what
+      // the picked trip actually relaxed.
+      relaxed: choice.chain.relaxed ?? finalPool.relaxed,
       weather: finalPool.weather,
       now: deps.now ?? new Date(),
       navaids,

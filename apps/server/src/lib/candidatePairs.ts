@@ -217,15 +217,17 @@ function relaxUntil<T>(
   base: ResolvedConstraints,
   threshold: number,
   run: (c: ResolvedConstraints) => T[],
-): { results: T[]; relaxed: RelaxationStep[] } {
+): { results: T[]; relaxed: RelaxationStep[]; rung: number } {
   let results: T[] = [];
   let relaxed: RelaxationStep[] = [];
-  for (const step of relaxationLadder(base)) {
-    results = run(step.constraints);
-    relaxed = step.relaxed;
+  const ladder = relaxationLadder(base);
+  let rung = 0;
+  for (; rung < ladder.length; rung++) {
+    results = run(ladder[rung]!.constraints);
+    relaxed = ladder[rung]!.relaxed;
     if (results.length >= threshold) break;
   }
-  return { results, relaxed };
+  return { results, relaxed, rung: Math.min(rung, ladder.length - 1) };
 }
 
 /** One hop of a chain, endpoints resolved to full airports for enrichment. */
@@ -242,6 +244,12 @@ export interface CandidateChain {
   totalDistanceNm: number;
   /** Summed vibe match across all legs (soft-rank key). */
   vibeScore: number;
+  /**
+   * What this chain needed relaxed to qualify. Set by `candidateChains`; a
+   * backfilled chain carries more steps than the pool's primary rung, and the
+   * flight reports the picked chain's own steps. Absent → use the pool's.
+   */
+  relaxed?: RelaxationStep[];
 }
 
 export interface CandidateChainResult {
@@ -257,6 +265,13 @@ export interface CandidateChainResult {
  * each seed is greedily extended from its current endpoint, never revisiting an
  * airport, and dead-end seeds (no legal next hop) are discarded. Relaxes vibe
  * then region, exactly like the pair pipeline, until enough chains survive.
+ *
+ * Backfill: when that rung yields fewer than `limit` chains, the pool is topped
+ * up from the looser rungs, appended after (so they never outrank a stricter
+ * chain) and marked with their own `relaxed` steps. A rare vibe used to leave
+ * the model 3–5 choices and "Generate again" cycling them; now it gets the
+ * strict matches first and honest near-misses after. `relaxed` on the result
+ * stays the primary rung's — what the pool as a whole had to bend.
  */
 export function candidateChains(
   brief: Brief,
@@ -286,10 +301,30 @@ export function candidateChains(
 
   if (!base.distanceBand) return { chains: [], relaxed: [] };
 
-  const { results, relaxed } = relaxUntil(base, opts.threshold, (c) =>
-    buildChains(c, index, opts, base.legCount),
-  );
-  return { chains: results.slice(0, opts.limit), relaxed };
+  const run = (c: ResolvedConstraints): CandidateChain[] =>
+    buildChains(c, index, opts, base.legCount);
+  const { results, relaxed, rung } = relaxUntil(base, opts.threshold, run);
+
+  const chains = results.slice(0, opts.limit).map((c) => ({ ...c, relaxed }));
+  const seen = new Set(chains.map(chainKey));
+  for (const step of relaxationLadder(base).slice(rung + 1)) {
+    if (chains.length >= opts.limit) break;
+    for (const c of run(step.constraints)) {
+      if (chains.length >= opts.limit) break;
+      const key = chainKey(c);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      chains.push({ ...c, relaxed: step.relaxed });
+    }
+  }
+  return { chains, relaxed };
+}
+
+/** Identity of a chain's route, either direction (A→B→C ≡ C→B→A). */
+function chainKey(c: CandidateChain): string {
+  const fwd = c.airports.map((a) => a.ident).join("|");
+  const rev = [...c.airports].reverse().map((a) => a.ident).join("|");
+  return fwd < rev ? fwd : rev;
 }
 
 /** Extend each seed pair into a full chain, then soft-rank the chains. */
@@ -547,6 +582,8 @@ export function chainIdents(chains: readonly CandidateChain[]): string[] {
  * separation from the slate so far (capped, so intra-country spread counts
  * without dwarfing a new country), then by rank. Turns "the ten best-by-one-
  * metric near-clones" into a portfolio the model's taste can actually act on.
+ * Strictness outranks novelty: each round draws only from the least-relaxed
+ * chains left, so a backfilled near-miss never displaces an exact match.
  * Deterministic for a given input order.
  */
 export function diverseSlate(
@@ -558,12 +595,15 @@ export function diverseSlate(
   const slate: CandidateChain[] = [chains[0]!];
   const countries = new Set(chains[0]!.airports.map((a) => a.iso_country));
   const rest = chains.slice(1);
+  const depth = (c: CandidateChain): number => c.relaxed?.length ?? 0;
 
   while (slate.length < size && rest.length > 0) {
-    let bestIdx = 0;
+    const tier = Math.min(...rest.map(depth));
+    let bestIdx = -1;
     let bestScore = -1;
     for (let i = 0; i < rest.length; i++) {
       const candidate = rest[i]!;
+      if (depth(candidate) !== tier) continue;
       const newCountries = new Set(
         candidate.airports.map((a) => a.iso_country).filter((x) => !countries.has(x)),
       ).size;

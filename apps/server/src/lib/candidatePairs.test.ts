@@ -799,6 +799,52 @@ describe("diverseSlate", () => {
   it("is deterministic for a given input order", () => {
     expect(diverseSlate(ranked, 5)).toEqual(diverseSlate(ranked, 5));
   });
+
+  it("never lets a relaxed chain displace a strict one, however novel", () => {
+    const looseOutlier = { ...outlier, relaxed: ["dropped_vibe" as const] };
+    const strict = clones.map((c) => ({ ...c, relaxed: [] }));
+    const pool = [...strict, looseOutlier];
+    expect(diverseSlate(pool, 5).map((c) => c.airports[0]!.ident)).not.toContain("ZZ0");
+    // Only once the strict tier is exhausted does it get in.
+    expect(diverseSlate(pool, 11)).toHaveLength(11);
+    expect(diverseSlate([...strict.slice(0, 3), looseOutlier, ...strict.slice(3)], 10).at(-1)!
+      .airports[0]!.ident).not.toBe("ZZ0");
+  });
+});
+
+describe("candidateChains backfill", () => {
+  // Six fields in a line; only EU3 is mountain-tagged, so the strict (vibe)
+  // rung finds just the two hops INTO EU3.
+  const fields = line("EU", "europe", 6).map((a) =>
+    a.ident === "EU3" ? { ...a, vibe_tags: ["mountain" as const] } : a,
+  );
+  const index = buildAirportIndex(fields);
+  const run = () => candidateChains(brief({ vibe: "mountain" }), index, { threshold: 1 });
+
+  it("leads with the strict matches and reports no pool-level relaxation", () => {
+    const { chains, relaxed } = run();
+    expect(relaxed).toEqual([]);
+    expect(chains.slice(0, 2).every((c) => c.relaxed?.length === 0)).toBe(true);
+    expect(chains.slice(0, 2).map((c) => c.airports[1]!.ident)).toEqual(["EU3", "EU3"]);
+  });
+
+  it("tops up from the next rung, marked, without repeating a route either way", () => {
+    const { chains } = run();
+    const rest = chains.slice(2);
+    expect(rest.length).toBeGreaterThan(0);
+    expect(rest.every((c) => c.relaxed?.join() === "dropped_vibe")).toBe(true);
+    const routes = chains.map((c) => c.airports.map((a) => a.ident).sort().join("|"));
+    expect(new Set(routes).size).toBe(routes.length);
+    expect(chains).toHaveLength(5); // every adjacent pair, once
+  });
+
+  it("does not backfill once the strict rung fills the pool", () => {
+    const { chains } = candidateChains(brief({ vibe: "mountain" }), index, {
+      threshold: 1,
+      limit: 2,
+    });
+    expect(chains.every((c) => c.relaxed?.length === 0)).toBe(true);
+  });
 });
 
 describe("candidateChains tour mode", () => {
