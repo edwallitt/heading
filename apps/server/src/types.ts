@@ -140,6 +140,12 @@ export interface Airport {
    * "mountain" tag — "mountains around you", not "high up".
    */
   relief_ft: number;
+  /**
+   * Magnetic variation (degrees, east positive) from the nearest navaid that
+   * publishes one; 0 where none is within reach. Magnetic track = true − var —
+   * the hemispheric cruise-level rules are magnetic.
+   */
+  mag_var_deg: number;
   vibe_tags: VibeTag[];
 }
 

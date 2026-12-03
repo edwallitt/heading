@@ -26,6 +26,7 @@ function mk(
     rwy_surface: "asphalt",
     freqs: [],
     relief_ft: 0,
+    mag_var_deg: 0,
     vibe_tags: vibe,
     ...over,
   };

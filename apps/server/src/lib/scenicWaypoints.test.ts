@@ -6,6 +6,7 @@ import {
   MAX_WAYPOINTS_PER_LEG,
   assignWaypoints,
   corridorNm,
+  routedDistanceNm,
   suggestNavaids,
 } from "./scenicWaypoints.js";
 
@@ -26,6 +27,7 @@ const apt = (ident: string, lat: number, lon: number): Airport => ({
   rwy_surface: "asphalt",
   freqs: [],
   relief_ft: 0,
+  mag_var_deg: 0,
   vibe_tags: [],
 });
 
@@ -109,6 +111,34 @@ describe("assignWaypoints", () => {
     const raw = ["50.2,0", "50.5,0", "50.8,0", "51.1,0", "51.4,0"];
     const [wps] = assignWaypoints(raw, [LEG], []);
     expect(wps).toHaveLength(MAX_WAYPOINTS_PER_LEG);
+  });
+
+  it("orders by position along the leg, not raw distance from the origin", () => {
+    // P (30 NM along, 12 NM east) is further from the origin than Q (32 NM
+    // along, on course) but comes first along the track.
+    const [wps] = assignWaypoints(["50.5333,0", "50.5,0.311"], [LEG], []);
+    expect(wps!.map((w) => w.ident)).toEqual(["WP2", "WP1"]);
+  });
+
+  it("trims a zig-zag whose waypoints together exceed the corridor", () => {
+    // Four points alternating ~15 NM either side of course: each detours ~7 NM
+    // alone (inside the 20 NM corridor), together ~60 NM.
+    const raw = ["50.333,0.4", "50.667,-0.4", "51.0,0.4", "51.333,-0.4"];
+    const [wps] = assignWaypoints(raw, [LEG], []);
+    expect(wps!.length).toBeLessThan(4);
+    expect(routedDistanceNm(LEG, wps!) - LEG.distanceNm).toBeLessThanOrEqual(
+      corridorNm(LEG.distanceNm),
+    );
+  });
+});
+
+describe("routedDistanceNm", () => {
+  it("is the direct distance with no waypoints, and the summed path with them", () => {
+    expect(routedDistanceNm(LEG, [])).toBeCloseTo(LEG.distanceNm);
+    const via = { lat: 50.8333, lon: 0.5 };
+    expect(routedDistanceNm(LEG, [via])).toBeCloseTo(
+      greatCircleNm(A, via) + greatCircleNm(via, B),
+    );
   });
 });
 

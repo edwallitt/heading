@@ -197,7 +197,7 @@ user params
    → present
 ```
 
-**VFR altitude legality:** the LLM won't reliably apply VFR hemispheric rules (eastbound = odd thousands + 500, westbound = even + 500). Compute the initial track post-hoc and **snap the suggested cruise altitude to the legal value** — cheap realism polish you'd otherwise notice immediately.
+**VFR altitude legality:** the LLM won't reliably apply VFR hemispheric rules (eastbound = odd thousands + 500, westbound = even + 500). Compute the initial track post-hoc and **snap the suggested cruise altitude to the legal value** — cheap realism polish you'd otherwise notice immediately. *(Dec 2026: the rule is applied on magnetic track, IFR gets the odd/even-thousands equivalent, and levels never sit below the higher field — see `lib/cruiseLevel.ts`, feature-ideas #31.)*
 
 **Anti-repeat:** keep a session-level "recently shown pairs" list (client-side, fits stateless) and pass it as an exclusion so **Regenerate** genuinely reshuffles instead of returning the same EGLL→LFPG. Small, but it's the difference between feeling alive and feeling canned.
 

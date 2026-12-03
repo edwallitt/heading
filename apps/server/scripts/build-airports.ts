@@ -29,6 +29,7 @@ import {
   distanceToCoastNm,
 } from "./lib/coastline.js";
 import { headerIndex, parseCsv } from "./lib/csv.js";
+import { loadVariationPoints, variationAt } from "./lib/magVar.js";
 import { isOceanic } from "./lib/oceanic.js";
 import { resolveRegion } from "./lib/regions.js";
 import { isPavedSurface, normaliseSurface } from "./lib/surface.js";
@@ -43,6 +44,8 @@ const AIRPORTS_CSV = RAW_DIR + "airports.csv";
 const RUNWAYS_CSV = RAW_DIR + "runways.csv";
 const FREQUENCIES_CSV = RAW_DIR + "airport-frequencies.csv";
 const COASTLINE_GEOJSON = RAW_DIR + "ne_10m_coastline.geojson";
+/** Shared with build-navaids (which downloads it); the magnetic-variation source. */
+const NAVAIDS_CSV = RAW_DIR + "navaids.csv";
 /** AWS Terrain Tiles cache (~250 MB at z7, fetched on first bake). */
 const TERRAIN_DIR = RAW_DIR + "terrain/";
 
@@ -316,6 +319,11 @@ async function main(): Promise<void> {
   const runwayFacts = loadRunwayFacts();
   const frequencies = loadFrequencies();
   const coastline = buildCoastlineIndex(readFileSync(COASTLINE_GEOJSON, "utf8"));
+  if (!existsSync(NAVAIDS_CSV)) {
+    fail("navaids.csv not found — run `pnpm --filter @heading/server build-navaids` first (it downloads it).");
+  }
+  const variationPoints = loadVariationPoints(NAVAIDS_CSV);
+  let noVariation = 0;
 
   const rows = parseCsv(readFileSync(AIRPORTS_CSV, "utf8"));
   const header = rows.shift();
@@ -374,6 +382,8 @@ async function main(): Promise<void> {
     }
     const elevRaw = Number(get(row, "elevation_ft"));
     const elevFt = Number.isFinite(elevRaw) ? elevRaw : 0;
+    const magVar = variationAt(variationPoints, { lat, lon });
+    if (magVar === null) noVariation++;
 
     out.push({
       ident,
@@ -392,6 +402,7 @@ async function main(): Promise<void> {
       rwy_surface: rwy.surface,
       freqs: frequencies.get(ident) ?? [],
       relief_ft: 0, // filled in below
+      mag_var_deg: magVar ?? 0,
       vibe_tags: [],
     });
     vibeInputs.set(ident, {
@@ -451,6 +462,7 @@ async function main(): Promise<void> {
   console.log(`  with rwy headings: ${headingCount}`);
   console.log(`  lighted runway:    ${lightedCount}`);
   console.log(`  with COM freqs:    ${freqCount} (tower: ${towerCount})`);
+  console.log(`  no mag variation:  ${noVariation} (no navaid within reach — baked as 0)`);
   console.log("  per vibe tag:");
   for (const [t, n] of [...byVibe].sort((a, b) => b[1] - a[1])) {
     const inJetPool = jetPool.filter((a) => a.vibe_tags.includes(t)).length;

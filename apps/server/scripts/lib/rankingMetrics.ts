@@ -34,6 +34,14 @@ export interface RunMetrics {
   backfilled: number;
   /** The slate's top chain (the algorithmic fallback), as a route key; "" if empty. */
   topRoute: string;
+  /** Distinct airports across the slate's chains. */
+  distinctStops: number;
+  /**
+   * Slate chain pairs sharing ≥ 2 stops — near-duplicates the model can't
+   * really choose between. Stops common to every chain (pinned endpoints)
+   * don't count, or a both-ends-pinned slate would be all "overlap".
+   */
+  overlapPairs: number;
   relaxed: RelaxationStep[];
 }
 
@@ -79,8 +87,26 @@ export function runMetrics(input: {
         ? 0
         : share(slate, (c) => (c.relaxed?.length ?? 0) > relaxed.length),
     topRoute: slate[0]?.airports.map((a) => a.ident).join(">") ?? "",
+    distinctStops: distinct(slate.flatMap((c) => c.airports.map((a) => a.ident))),
+    overlapPairs: overlapPairs(slate),
     relaxed: [...relaxed],
   };
+}
+
+/** Chain pairs sharing ≥ 2 stops, ignoring stops every chain has. */
+function overlapPairs(slate: readonly CandidateChain[]): number {
+  const sets = slate.map((c) => new Set(c.airports.map((a) => a.ident)));
+  const common = sets.length > 1
+    ? [...sets[0]!].filter((id) => sets.every((s) => s.has(id)))
+    : [];
+  const own = sets.map((s) => [...s].filter((id) => !common.includes(id)));
+  let n = 0;
+  for (let i = 0; i < own.length; i++) {
+    for (let j = i + 1; j < own.length; j++) {
+      if (own[i]!.filter((id) => sets[j]!.has(id)).length >= 2) n++;
+    }
+  }
+  return n;
 }
 
 /** Per-brief aggregate over several seeds. */
@@ -101,6 +127,10 @@ export interface BriefSummary {
    * fallback pick?" Equal to `runs` is full variety. Optional for old baselines.
    */
   distinctTops?: number;
+  /** Mean distinct slate stops. Optional for old baselines. */
+  meanDistinctStops?: number;
+  /** Mean near-duplicate slate pairs (lower is better). Optional for old baselines. */
+  meanOverlapPairs?: number;
   /** How many runs relaxed each step, e.g. { dropped_vibe: 2 }. */
   relaxedCounts: Partial<Record<RelaxationStep, number>>;
 }
@@ -123,6 +153,8 @@ export function summarise(label: string, runs: readonly RunMetrics[]): BriefSumm
     meanBandFit: meanOrNull(runs.map((r) => r.bandFit)),
     meanBackfilled: mean(runs.map((r) => r.backfilled)),
     distinctTops: distinct(runs.map((r) => r.topRoute).filter((t) => t !== "")),
+    meanDistinctStops: mean(runs.map((r) => r.distinctStops)),
+    meanOverlapPairs: mean(runs.map((r) => r.overlapPairs)),
     relaxedCounts,
   };
 }

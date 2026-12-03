@@ -40,6 +40,7 @@ function line(
       rwy_surface: "asphalt",
       freqs: [{ type: "TWR", mhz: 118.5 }],
       relief_ft: 0,
+      mag_var_deg: 0,
       vibe_tags: [...vibe],
     });
   }
@@ -464,6 +465,7 @@ describe("generateFlight — live weather + golden hour", () => {
       rwy_surface: "asphalt",
       freqs: [],
       relief_ft: 0,
+      mag_var_deg: 0,
         vibe_tags: [] as VibeTag[],
       })),
     );
@@ -497,6 +499,7 @@ describe("demoteBelowMinima", () => {
       rwy_surface: "asphalt" as const,
       freqs: [],
       relief_ft: 0,
+      mag_var_deg: 0,
       vibe_tags: [] as VibeTag[],
     }));
     return { airports, legs: [], totalDistanceNm: 0, vibeScore: 0 };
@@ -544,6 +547,7 @@ describe("generateFlight — multi-leg", () => {
       rwy_surface: "asphalt",
       freqs: [],
       relief_ft: 0,
+      mag_var_deg: 0,
       vibe_tags: [] as VibeTag[],
     })),
   );
@@ -737,6 +741,30 @@ describe("generateFlight — fixed arrival + pinned routes", () => {
     expect(res.status).toBe("no_flight");
     if (res.status !== "no_flight") return;
     expect(res.reason).toContain("600 NM range");
+    expect(m.calls()).toBe(0);
+  });
+
+  it("words a pinned multi-leg refusal by which way the route misses", async () => {
+    const m = mockClient([ok(0)]);
+    // EU0→EU1 is ~100 NM: far too short for two ~400 NM turboprop legs.
+    const short = await generateFlight(
+      brief({ origin: "EU0", destination: "EU1", vibe: "any", legCount: 2, timeBand: "3-5hr" }),
+      { index, client: m.client },
+    );
+    expect(short.status).toBe("no_flight");
+    if (short.status !== "no_flight") return;
+    expect(short.reason).toContain("too short");
+    expect(short.reason).toContain("less time");
+
+    // EU0→EU3 is ~300 NM: too far for two ~35 NM small-prop legs.
+    const long = await generateFlight(
+      brief({ origin: "EU0", destination: "EU3", vibe: "any", legCount: 2, timeBand: "1hr", aircraft: "small_prop" }),
+      { index, client: m.client },
+    );
+    expect(long.status).toBe("no_flight");
+    if (long.status !== "no_flight") return;
+    expect(long.reason).toContain("too far");
+    expect(long.reason).toContain("more time");
     expect(m.calls()).toBe(0);
   });
 

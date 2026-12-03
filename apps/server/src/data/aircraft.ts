@@ -12,6 +12,11 @@ export interface AircraftProfile {
   cruise_tas: number;
   /** Service ceiling, feet. */
   ceiling_ft: number;
+  /**
+   * Typical IFR cruise altitude on a leg long enough to reach it, feet. Shorter
+   * legs cruise lower (see lib/cruiseLevel.ts).
+   */
+  ifr_optimum_ft: number;
   /** Fixed block-time overhead (taxi + climb + descent), minutes. */
   overhead_min: number;
   /** Distance covered in climb + descent, NM — used as the band's lower floor. */
@@ -39,6 +44,7 @@ export const AIRCRAFT: readonly AircraftProfile[] = [
     category: "small_prop",
     cruise_tas: 120,
     ceiling_ft: 10000,
+    ifr_optimum_ft: 8000,
     overhead_min: 12,
     climb_descent_nm: 15,
     min_rwy_ft: 1500,
@@ -52,6 +58,7 @@ export const AIRCRAFT: readonly AircraftProfile[] = [
     category: "turboprop",
     cruise_tas: 250,
     ceiling_ft: 25000,
+    ifr_optimum_ft: 24000,
     overhead_min: 20,
     climb_descent_nm: 50,
     min_rwy_ft: 3000,
@@ -65,6 +72,7 @@ export const AIRCRAFT: readonly AircraftProfile[] = [
     category: "regional_jet",
     cruise_tas: 440,
     ceiling_ft: 41000,
+    ifr_optimum_ft: 37000,
     overhead_min: 30,
     climb_descent_nm: 120,
     // 6000 ft paved covers CRJ700/E190-class field lengths with margin.
@@ -79,6 +87,7 @@ export const AIRCRAFT: readonly AircraftProfile[] = [
     category: "airliner",
     cruise_tas: 470,
     ceiling_ft: 41000,
+    ifr_optimum_ft: 37000,
     overhead_min: 35,
     climb_descent_nm: 150,
     min_rwy_ft: 7000,

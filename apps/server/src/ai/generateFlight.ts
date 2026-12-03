@@ -8,10 +8,14 @@ import {
   type CandidateChain,
 } from "../lib/candidatePairs.js";
 import { estBlockMin } from "../lib/blockTime.js";
-import { greatCircleNm, initialBearingDeg } from "../lib/geo.js";
-import { legalVfrAltitude } from "../lib/vfrAltitude.js";
+import { cruiseLevelFor } from "../lib/cruiseLevel.js";
+import { greatCircleNm } from "../lib/geo.js";
 import { resolveBrief, type ResolvedConstraints } from "../lib/resolveBrief.js";
-import { assignWaypoints, suggestNavaids } from "../lib/scenicWaypoints.js";
+import {
+  assignWaypoints,
+  routedDistanceNm,
+  suggestNavaids,
+} from "../lib/scenicWaypoints.js";
 import { eveningSun } from "../lib/sun.js";
 import type { WeatherProvider } from "../weather/metar.js";
 import type {
@@ -128,7 +132,7 @@ export async function generateFlight(
           ? brief.tour
             ? "Time per leg is too small for a tour — the aircraft's overhead consumes each leg's budget."
             : `Time budget is too small for ${brief.legCount} ${brief.legCount === 1 ? "leg" : "legs"} — the aircraft's overhead consumes it.`
-          : unreachableReason(constraints, brief),
+          : unreachableReason(constraints, brief, index),
     };
   }
 
@@ -227,7 +231,11 @@ async function assemblePool(input: {
  * pinned. A both-ends brief only lands here on a multi-leg trip: the single-leg
  * route is dispatched outright, so the missing piece is always an intermediate.
  */
-function unreachableReason(c: ResolvedConstraints, brief: Brief): string {
+function unreachableReason(
+  c: ResolvedConstraints,
+  brief: Brief,
+  index: AirportIndex,
+): string {
   const { originIdent: from, destinationIdent: to } = c;
   if (brief.tour) {
     const anchor = from ? ` from ${from}` : to ? ` ending at ${to}` : "";
@@ -235,7 +243,7 @@ function unreachableReason(c: ResolvedConstraints, brief: Brief): string {
   }
   const legCount = brief.legCount;
   if (from && to) {
-    return `No ${legCount}-leg route from ${from} to ${to} fits — there's no stop along the way inside the per-leg range. Try a single hop, or more time.`;
+    return pinnedRouteReason(c, legCount, from, to, index);
   }
   if (from) {
     return `Nothing is reachable from ${from} on this brief — try more time, a different aircraft, or fewer legs.`;
@@ -244,6 +252,35 @@ function unreachableReason(c: ResolvedConstraints, brief: Brief): string {
     return `Nothing is within reach of ${to} on this brief — try more time, a different aircraft, or fewer legs.`;
   }
   return "No candidate trips matched the brief, even after relaxation.";
+}
+
+/**
+ * Why a both-ends-pinned multi-leg route found no stops, judged from the
+ * direct distance against what the legs can span: every leg must fall inside
+ * the per-leg band, so a route shorter than `legs × min` wants LESS time (a
+ * shorter band) or fewer legs, and one longer than `legs × max` wants more.
+ */
+function pinnedRouteReason(
+  c: ResolvedConstraints,
+  legCount: number,
+  from: string,
+  to: string,
+  index: AirportIndex,
+): string {
+  const prefix = `No ${legCount}-leg route from ${from} to ${to} fits`;
+  const a = index.byIdent(from);
+  const b = index.byIdent(to);
+  const band = c.distanceBand;
+  if (a && b && band) {
+    const direct = Math.round(greatCircleNm(a, b));
+    if (direct < legCount * band.minNm) {
+      return `${prefix} — at ${direct} NM it's too short for ${legCount} legs of ${Math.round(band.minNm)} NM or more. Try less time, fewer legs, or a single hop.`;
+    }
+    if (direct > legCount * band.maxNm) {
+      return `${prefix} — at ${direct} NM it's too far for ${legCount} legs of at most ${Math.round(band.maxNm)} NM. Try more time, more legs, or a faster aircraft.`;
+    }
+  }
+  return `${prefix} — there's no stop along the way inside the per-leg range. Try a different time, or a single hop.`;
 }
 
 /** "a small prop" / "an airliner" — the shared category label with its article. */
@@ -516,8 +553,10 @@ function buildLegs(
   return chainLegs.map((leg, i) => {
     const o = leg.origin;
     const d = leg.destination;
-    const distNm = Math.round(greatCircleNm(o, d));
-    const track = initialBearingDeg(o, d);
+    const waypoints = waypointsByLeg[i] ?? [];
+    // Distance as flown: through the scenic waypoints, which the .pln routes
+    // via. Block time, the trip total and golden hour all derive from it.
+    const distNm = Math.round(routedDistanceNm(leg, waypoints));
     const note = notes[i];
     return {
       from_icao: o.ident,
@@ -531,10 +570,16 @@ function buildLegs(
       from_elev_ft: o.elev_ft,
       to_elev_ft: d.elev_ft,
       dist_nm: distNm,
-      cruise_level: cruiseLevelFor(rules, aircraft, distNm, track),
+      cruise_level: cruiseLevelFor({
+        rules,
+        aircraft,
+        origin: o,
+        destination: d,
+        distNm: Math.round(leg.distanceNm),
+      }),
       block_min: Math.round(estBlockMin(distNm, aircraft)),
       ...(note ? { note } : {}),
-      waypoints: waypointsByLeg[i] ?? [],
+      waypoints,
     };
   });
 }
@@ -648,29 +693,5 @@ function goldenHourFor(
     arrive_utc: sun.goldenStart.toISOString(),
     sunset_utc: sun.sunset.toISOString(),
   };
-}
-
-/** Default cruise level: hemispheric-legal VFR feet, or a plausible IFR FL. */
-function cruiseLevelFor(
-  rules: Rules,
-  aircraft: AircraftProfile,
-  distNm: number,
-  trackDeg: number,
-): string {
-  if (rules === "VFR") {
-    // Higher for longer legs, kept below the ceiling, then snapped to the rule.
-    const base = Math.min(
-      3000 + Math.min(distNm, 200) * 25,
-      aircraft.ceiling_ft - 1000,
-    );
-    return String(legalVfrAltitude(trackDeg, base));
-  }
-  // IFR: climb toward the ceiling on longer legs; express as a flight level.
-  const ft = Math.min(
-    10000 + Math.min(distNm, 1000) * 25,
-    aircraft.ceiling_ft,
-  );
-  const fl = Math.round(ft / 1000) * 10;
-  return `FL${String(fl).padStart(3, "0")}`;
 }
 

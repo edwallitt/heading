@@ -41,6 +41,54 @@ function detourNm(leg: ChainLeg, p: LatLon): number {
 }
 
 /**
+ * Distance actually flown on a leg: origin → each waypoint in order →
+ * destination. Equals the direct distance when there are no waypoints.
+ */
+export function routedDistanceNm(leg: ChainLeg, waypoints: readonly LatLon[]): number {
+  const points: LatLon[] = [leg.origin, ...waypoints, leg.destination];
+  let total = 0;
+  for (let i = 1; i < points.length; i++) total += greatCircleNm(points[i - 1]!, points[i]!);
+  return total;
+}
+
+/**
+ * Position along the leg, for fly order: (distance from origin) − (distance to
+ * destination) rises monotonically from origin to destination for any point
+ * near the course — unlike raw distance from the origin, which can order a
+ * waypoint off to one side ahead of one further down the track.
+ */
+function alongTrack(leg: ChainLeg, p: LatLon): number {
+  return greatCircleNm(leg.origin, p) - greatCircleNm(p, leg.destination);
+}
+
+/**
+ * Enforce the corridor on the leg as a whole: while the waypoints together add
+ * more than one corridor's worth of distance, drop the one whose removal saves
+ * the most. Each waypoint already passed the corridor alone; this stops four
+ * of them, alternating sides, from compounding into a zig-zag.
+ */
+function withinDetourBudget(leg: ChainLeg, waypoints: Waypoint[]): Waypoint[] {
+  const budget = corridorNm(leg.distanceNm);
+  const kept = [...waypoints];
+  while (kept.length > 0 && routedDistanceNm(leg, kept) - leg.distanceNm > budget) {
+    let bestIdx = 0;
+    let bestRouted = Infinity;
+    for (let i = 0; i < kept.length; i++) {
+      const routed = routedDistanceNm(leg, kept.filter((_, j) => j !== i));
+      if (routed < bestRouted) {
+        bestRouted = routed;
+        bestIdx = i;
+      }
+    }
+    const [dropped] = kept.splice(bestIdx, 1);
+    console.warn(
+      `[waypoints] dropped "${dropped!.ident}" — the leg's waypoints together detour more than ${Math.round(budget)} NM.`,
+    );
+  }
+  return kept;
+}
+
+/**
  * Real navaids near a chain's route, for the prompt's per-trip "navaids:"
  * list: within some leg's corridor, deduped by ident (keeping the closest),
  * sorted by how little they detour the course, capped.
@@ -77,7 +125,8 @@ export function suggestNavaids(
  *   - a "lat,lon" string → a user waypoint (ident WP1, WP2, … in accept order);
  *   - anything unresolvable or outside every leg's corridor → dropped.
  * Each accepted waypoint goes to the leg it detours least, capped per leg,
- * then sorted into fly order (distance from that leg's origin).
+ * sorted into fly order (position along the leg), then trimmed until the
+ * leg's waypoints together stay within one corridor of extra distance.
  */
 export function assignWaypoints(
   raw: string[],
@@ -112,13 +161,11 @@ export function assignWaypoints(
     bucket.push(wp.kind === "user" ? { ...wp, ident: `WP${++userCount}` } : wp);
   }
 
-  buckets.forEach((bucket, i) => {
-    const origin = legs[i]!.origin;
-    bucket.sort(
-      (a, b) => greatCircleNm(origin, a) - greatCircleNm(origin, b),
-    );
+  return buckets.map((bucket, i) => {
+    const leg = legs[i]!;
+    bucket.sort((a, b) => alongTrack(leg, a) - alongTrack(leg, b));
+    return withinDetourBudget(leg, bucket);
   });
-  return buckets;
 }
 
 /**

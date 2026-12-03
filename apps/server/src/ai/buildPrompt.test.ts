@@ -20,6 +20,7 @@ const field = (over: Partial<Airport> = {}): Airport => ({
   rwy_surface: "asphalt",
   freqs: [],
   relief_ft: 6987,
+  mag_var_deg: 0,
   vibe_tags: ["mountain"],
   ...over,
 });

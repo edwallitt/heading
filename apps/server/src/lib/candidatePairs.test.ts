@@ -47,6 +47,7 @@ function line(
       rwy_surface: "asphalt",
       freqs: [],
       relief_ft: 0,
+      mag_var_deg: 0,
       vibe_tags: [...vibe],
     });
   }
@@ -130,6 +131,7 @@ describe("candidatePairs soft ranking", () => {
       rwy_surface: "asphalt",
       freqs: [],
       relief_ft: 0,
+      mag_var_deg: 0,
       vibe_tags: vibe,
     });
     const index = buildAirportIndex([
@@ -169,6 +171,7 @@ describe("candidatePairs soft ranking", () => {
         rwy_surface: "asphalt",
         freqs: [],
         relief_ft: 0,
+        mag_var_deg: 0,
         vibe_tags,
       });
       const index = buildAirportIndex([
@@ -213,6 +216,7 @@ function spacedLine(prefix: string, count: number, stepNm: number): Airport[] {
     rwy_surface: "asphalt",
     freqs: [],
     relief_ft: 0,
+    mag_var_deg: 0,
     vibe_tags: [] as VibeTag[],
   }));
 }
@@ -244,6 +248,7 @@ describe("jet airport hard filters", () => {
     rwy_surface: "asphalt",
     freqs: [],
     relief_ft: 0,
+    mag_var_deg: 0,
     vibe_tags: [],
     ...over,
   });
@@ -416,6 +421,7 @@ describe("server-side anti-repeat (#3)", () => {
       rwy_surface: "asphalt",
       freqs: [],
       relief_ft: 0,
+      mag_var_deg: 0,
       vibe_tags: vibe,
     });
     const index = buildAirportIndex([
@@ -654,6 +660,26 @@ describe("both endpoints pinned", () => {
     }
   });
 
+  it("reports only what the route really bends, not the rung that found it", () => {
+    // One in-region middle stop: the pool (1 chain) is under the threshold, so
+    // the search walks the whole ladder — but nothing was actually widened.
+    const index = buildAirportIndex(spacedLine("EU", 3, 416));
+    const { chains, relaxed } = candidateChains(
+      brief({ origin: "EU0", destination: "EU2", legCount: 2, timeBand: "3-5hr" }),
+      index,
+    );
+    expect(relaxed).toEqual([]);
+    expect(chains[0]!.relaxed).toEqual([]);
+
+    // With a vibe the untagged middle stop misses, only the vibe is reported.
+    const vibed = candidateChains(
+      brief({ origin: "EU0", destination: "EU2", legCount: 2, timeBand: "3-5hr", vibe: "mountain" }),
+      index,
+    );
+    expect(vibed.relaxed).toEqual(["dropped_vibe"]);
+    expect(vibed.chains[0]!.relaxed).toEqual(["dropped_vibe"]);
+  });
+
   it("returns no chain when no intermediate stop is reachable", () => {
     // Only the two pinned fields exist, so a 2-leg trip has nowhere to stop.
     const index = buildAirportIndex(spacedLine("EU", 2, 416));
@@ -800,6 +826,42 @@ describe("diverseSlate", () => {
 
   it("is deterministic for a given input order", () => {
     expect(diverseSlate(ranked, 5)).toEqual(diverseSlate(ranked, 5));
+  });
+
+  /** A chain through the given stops (all one country, 100 NM legs). */
+  const route = (...stops: [string, number][]): CandidateChain => {
+    const airports = stops.map(([ident, lat]) => ({
+      ...line("XX", "europe", 1)[0]!,
+      ident,
+      name: ident,
+      lat,
+    }));
+    const legs = airports.slice(1).map((d, i) => ({
+      origin: airports[i]!,
+      destination: d,
+      distanceNm: 100,
+    }));
+    return { airports, legs, totalDistanceNm: 100 * legs.length, vibeScore: 0 };
+  };
+
+  it("skips a near-duplicate corridor while a different chain is left", () => {
+    const top = route(["A", 50], ["B", 51], ["C", 52]);
+    const shifted = route(["B", 51], ["C", 52], ["D", 53]); // shares B and C
+    // Departures 6 and 12 NM from A: separation alone would pick `shifted`
+    // (60 NM away) — but it is the same corridor as `top`.
+    const other = route(["P", 50.1], ["Q", 49], ["R", 48]);
+    const filler = route(["X", 50.2], ["Y", 49.2], ["Z", 48.2]);
+    const slate = diverseSlate([top, shifted, other, filler], 3);
+    expect(slate).not.toContain(shifted);
+  });
+
+  it("measures spread at the free end when every chain shares a pinned departure", () => {
+    // All depart PIN; destinations north (near the top pick's) or far south.
+    const top = route(["PIN", 50], ["N1", 51]);
+    const north = route(["PIN", 50], ["N2", 51.05]);
+    const south = route(["PIN", 50], ["S1", 45]);
+    const slate = diverseSlate([top, north, south, route(["PIN", 50], ["N3", 51.1])], 2);
+    expect(slate[1]).toBe(south);
   });
 
   it("never lets a relaxed chain displace a strict one, however novel", () => {

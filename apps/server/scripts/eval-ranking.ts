@@ -19,7 +19,9 @@
  *   fit     leg distance from band centre, as a fraction of half-width (0 best)
  *   bkfl%   slate chains backfilled from a looser relaxation rung
  *   tops    distinct top-ranked chains (the fallback pick) across seeds
- *   relaxed how many seeds relaxed each step (the pool's primary rung)
+ *   stops   distinct airports across the slate
+ *   ovlp    slate chain pairs sharing ≥ 2 stops, pinned ends aside (0 best)
+ *   relaxed how many seeds' pools relaxed each step
  */
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -85,6 +87,10 @@ const GRID: GridEntry[] = [
   { spec: "turboprop,3-5hr,europe,any,any,3", origin: "LOWI", destination: "LFMN" },
   { spec: "small_prop,3-5hr,north_america,mountain,any,3" },
   { spec: "turboprop,1hr,caribbean,oceanic,any", tour: true },
+  // Pinned arrival (solved mirrored) and a sparse-vibe long-haul brief —
+  // relaxation-label and slate-overlap coverage (Dec 2026).
+  { spec: "small_prop,2hr,europe,mountain,any,2", destination: "LOWI" },
+  { spec: "airliner,long_haul,caribbean,hub,any" },
 ];
 
 /**
@@ -168,8 +174,8 @@ function row(cells: string[], widths: number[]): string {
   return cells.map((c, i) => (i === 0 ? c.padEnd(widths[i]!) : c.padStart(widths[i]!))).join("  ");
 }
 
-const HEAD = ["brief", "pool", "orig", "ctry", "vibe%", "notbl%", "fit", "bkfl%", "tops", "relaxed"];
-const WIDTHS = [48, 9, 5, 5, 6, 7, 5, 6, 5, 0];
+const HEAD = ["brief", "pool", "orig", "ctry", "vibe%", "notbl%", "fit", "bkfl%", "tops", "stops", "ovlp", "relaxed"];
+const WIDTHS = [48, 9, 5, 5, 6, 7, 5, 6, 5, 6, 5, 0];
 
 function printTable(summaries: BriefSummary[]): void {
   console.log(row(HEAD, WIDTHS));
@@ -186,6 +192,8 @@ function printTable(summaries: BriefSummary[]): void {
           num(s.meanBandFit, 2),
           pct(s.meanBackfilled ?? null),
           `${s.distinctTops ?? "—"}/${s.runs}`,
+          num(s.meanDistinctStops ?? null),
+          num(s.meanOverlapPairs ?? null),
           " " + relaxedText(s),
         ],
         WIDTHS,
@@ -212,8 +220,10 @@ function printComparison(current: BriefSummary[], baseline: BriefSummary[]): voi
     return `${d > 0 ? "+" : ""}${d.toFixed(dp)}`;
   };
   console.log("\nΔ vs baseline (current − baseline):");
-  const W = [48, 6, 8, 5, 6, 7, 6, 6, 5];
-  console.log(row(["brief", "pool", "minpool", "orig", "vibe%", "notbl%", "fit", "bkfl%", "tops"], W));
+  const W = [48, 6, 8, 5, 6, 7, 6, 6, 5, 6, 6, 0];
+  console.log(
+    row(["brief", "pool", "minpool", "orig", "vibe%", "notbl%", "fit", "bkfl%", "tops", "stops", "ovlp", "relaxed"], W),
+  );
   for (const s of current) {
     const b = byLabel.get(s.label);
     if (!b) {
@@ -232,6 +242,9 @@ function printComparison(current: BriefSummary[], baseline: BriefSummary[]): voi
           delta(s.meanBandFit, b.meanBandFit, 1, 2),
           delta(s.meanBackfilled ?? 0, b.meanBackfilled ?? 0, 100, 0),
           delta(s.distinctTops ?? null, b.distinctTops ?? null, 1, 0),
+          delta(s.meanDistinctStops ?? null, b.meanDistinctStops ?? null),
+          delta(s.meanOverlapPairs ?? null, b.meanOverlapPairs ?? null),
+          relaxedText(s) === relaxedText(b) ? " ·" : ` ${relaxedText(b) || "∅"} → ${relaxedText(s) || "∅"}`,
         ],
         W,
       ),

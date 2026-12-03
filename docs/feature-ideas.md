@@ -536,6 +536,68 @@ chain repeats more across seeds (4/5 → 2/5 distinct) — a ~146-airport region
 where the beam keeps finding the same best tour; the slate still varies.
 Runtime unchanged (~1.7 s for the 35-brief grid).
 
+## From the December 2026 calculation-engine review
+
+A two-reviewer pass (search/ranking and physics/realism), debated down to the
+items below. Golden-hour timing for tours was raised and deliberately not
+taken.
+
+### 31. Cruise levels: field floor, magnetic semicircular rule, IFR geometry ✅ *(shipped December 2026)*
+
+`lib/cruiseLevel.ts` replaces the inline `cruiseLevelFor`:
+
+- **Floor above the fields.** VFR never cruises below the higher field +
+  1,000 ft (IFR + 2,000 ft), rounding *up* to the next legal level, capped by
+  the ceiling. KEGE → KGUC was 4,500 ft MSL (3,180 ft below Gunnison); now
+  9,500. En-route terrain isn't baked — endpoints only.
+- **Magnetic track.** `Airport.mag_var_deg` (new bake field, nearest navaid's
+  published variation, 2 of 12,997 airports have none within 400 NM → 0).
+  Both rules use magnetic track as FAA 91.159/91.179 and SERA require.
+- **IFR.** Target = `ifr_optimum_ft` (new profile field) × min(1, dist / 2 ×
+  climb_descent_nm), odd/even thousands by direction (RVSM 290–410 alike),
+  feet at or below a per-region transition altitude (18,000 North America and
+  Caribbean, 10,000 Oceania, 6,000 elsewhere), FL above. EGLL → EGPH was FL170
+  with the wrong parity; now FL360.
+
+Measured on real pools (`candidateChains`, 6 regions × bands × 3 seeds):
+cruise at or below a field 6.8% → 0.6% (small prop), 15.5% → 1.9% (small prop,
+mountain), turboprop to 0%; wrong magnetic parity ~4.5% VFR and ~49% airliner
+IFR → 0%. The residue is small props at fields above ~9,000 ft, where the
+10,000 ft ceiling caps the level: the honest fix there is gating or a card
+flag (not done — would need a new `RelaxationStep` across web + iOS).
+
+### 32. Scenic waypoints: fly order, cumulative detour, routed distance ✅ *(shipped December 2026)*
+
+Waypoints are ordered by position along the leg (not distance from the
+origin), and the leg's waypoints *together* must stay within one corridor
+(`corridorNm`) of extra distance — the worst offender is dropped until they
+do. `dist_nm` is now the routed distance (`routedDistanceNm`), so block time,
+the trip total and golden hour describe what the .pln flies. Cruise level
+still uses the direct leg.
+
+### 33. Relaxation labels from the chain, not the rung ✅ *(shipped December 2026)*
+
+`candidateChains` labels every chain by what it actually bends (same
+predicates as the strict rung: region on the departure and every destination,
+vibe on destinations, pinned endpoints exempt); the pool's `relaxed` is the
+steps every chain shares. EGKB → LFOB (2 legs) no longer claims "region
+widened"; airliner long-haul Caribbean hub no longer claims "vibe dropped".
+The threshold for pinned briefs is unchanged (a separate ranking change).
+Pinned multi-leg refusals now say *which way* the route misses: too short for
+the legs (less time / fewer legs) or too far (more time).
+
+### 34. Slate: no near-duplicate corridors, spread at the free end ✅ *(shipped December 2026)*
+
+`diverseSlate` skips a chain sharing ≥ 2 stops with one already on the slate
+(pool-wide common stops — pinned ends — aside) while the tier has another, and
+measures separation at each chain's first non-pinned stop. Eval
+(`eval-after-labels` → `eval-after-slate`, new `stops`/`ovlp` columns):
+overlap pairs Europe mountain tour 8.0 → 1.6, Caribbean tour 9.0 → 4.8,
+coastal tour 1.6 → 0, NA mountain 3-leg 2.2 → 0; distinct stops +3 to +10.
+Cost: pinned-departure slates trade band fit for geographic spread (LOWI fit
+0.13 → 0.30, EGLL +0.06, EGKB → EHAM +0.10 — still inside the band); notable
+share −7 pts on two tours. Single-leg unpinned briefs unchanged.
+
 ## Small bug ✅ *(fixed July 2026)*
 
 `regenerating`/`retrying` were hardcoded to `false` in `apps/web/src/App.tsx`,

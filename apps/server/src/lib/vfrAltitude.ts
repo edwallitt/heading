@@ -6,7 +6,8 @@
  *   westbound (track 180–359°) → even thousands + 500  (4500, 6500, 8500, …)
  *
  * The LLM won't reliably apply this, so we compute the initial track and snap
- * post-hoc. Ties (a request exactly between two legal levels) round up.
+ * post-hoc. Ties (a request exactly between two legal levels) round up. The
+ * rule is magnetic: callers pass magnetic track (see lib/cruiseLevel.ts).
  */
 export function legalVfrAltitude(
   trackDegrees: number,

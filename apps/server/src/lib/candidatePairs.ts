@@ -393,7 +393,7 @@ export function candidateChains(
     buildChains(c, index, opts, base.legCount);
   const { results, relaxed, rung } = relaxUntil(base, opts.threshold, run);
 
-  const chains = results.slice(0, opts.limit).map((c) => ({ ...c, relaxed }));
+  const chains = results.slice(0, opts.limit);
   const seen = new Set(chains.map(chainKey));
   for (const step of relaxationLadder(base).slice(rung + 1)) {
     if (chains.length >= opts.limit) break;
@@ -402,10 +402,51 @@ export function candidateChains(
       const key = chainKey(c);
       if (seen.has(key)) continue;
       seen.add(key);
-      chains.push({ ...c, relaxed: step.relaxed });
+      chains.push(c);
     }
   }
-  return { chains, relaxed };
+  // Label each chain by what it actually bends, not by the rung that found it:
+  // a looser rung can still return chains that meet the full brief (a pinned
+  // route whose only middle stops are in-region walks the whole ladder anyway).
+  const labelled = chains.map((c) => ({ ...c, relaxed: chainRelaxation(c, base) }));
+  return {
+    chains: labelled,
+    relaxed: labelled.length > 0 ? commonSteps(labelled) : relaxed,
+  };
+}
+
+/**
+ * The relaxation steps a chain really needed, judged by the same predicates
+ * the strict rung filters with: region applies to the departure (originCandidates)
+ * and every destination (destinationsInBand); the vibe applies to destinations
+ * only — you fly *to* the character. Pinned endpoints are exempt from both, as
+ * they are in the pipeline (originCandidates, forcedHop).
+ */
+function chainRelaxation(
+  chain: CandidateChain,
+  base: ResolvedConstraints,
+): RelaxationStep[] {
+  const pinned = new Set([base.originIdent, base.destinationIdent].filter(Boolean));
+  const steps: RelaxationStep[] = [];
+  const vibeMissed =
+    base.vibeTags.length > 0 &&
+    chain.legs.some(
+      (l) =>
+        !pinned.has(l.destination.ident) &&
+        !base.vibeTags.some((t) => l.destination.vibe_tags.includes(t)),
+    );
+  if (vibeMissed) steps.push("dropped_vibe");
+  const regionMissed =
+    base.region !== "anywhere" &&
+    chain.airports.some((a) => !pinned.has(a.ident) && a.region !== base.region);
+  if (regionMissed) steps.push("widened_region");
+  return steps;
+}
+
+/** Steps every chain in the pool needed — what the pool as a whole bent. */
+function commonSteps(chains: readonly CandidateChain[]): RelaxationStep[] {
+  const [first, ...rest] = chains;
+  return (first?.relaxed ?? []).filter((s) => rest.every((c) => c.relaxed?.includes(s)));
 }
 
 /** Identity of a chain's route, either direction (A→B→C ≡ C→B→A). */
@@ -776,6 +817,15 @@ export function diverseSlate(
 ): CandidateChain[] {
   if (chains.length <= size) return [...chains];
 
+  // Stops every chain shares are pinned endpoints: they say nothing about how
+  // alike two chains are, and can't spread the slate. Separation is measured
+  // at each chain's first stop of its own (the departure, unless pinned).
+  const common = commonStops(chains);
+  const freeStop = (c: CandidateChain): Airport =>
+    c.airports.find((a) => !common.has(a.ident)) ?? c.airports[0]!;
+  const overlapsSlate = (c: CandidateChain): boolean =>
+    slate.some((s) => sharedOwnStops(c, s, common) >= MAX_SHARED_STOPS);
+
   const slate: CandidateChain[] = [chains[0]!];
   const countries = new Set(chains[0]!.airports.map((a) => a.iso_country));
   const rest = chains.slice(1);
@@ -783,16 +833,20 @@ export function diverseSlate(
 
   while (slate.length < size && rest.length > 0) {
     const tier = Math.min(...rest.map(depth));
+    // Near-duplicates (a shifted window of a corridor already on the slate)
+    // sit out while the tier still has a genuinely different chain.
+    const fresh = new Set(rest.filter((c) => depth(c) === tier && !overlapsSlate(c)));
     let bestIdx = -1;
     let bestScore = -1;
     for (let i = 0; i < rest.length; i++) {
       const candidate = rest[i]!;
       if (depth(candidate) !== tier) continue;
+      if (fresh.size > 0 && !fresh.has(candidate)) continue;
       const newCountries = new Set(
         candidate.airports.map((a) => a.iso_country).filter((x) => !countries.has(x)),
       ).size;
       const minSepNm = Math.min(
-        ...slate.map((s) => greatCircleNm(candidate.airports[0]!, s.airports[0]!)),
+        ...slate.map((s) => greatCircleNm(freeStop(candidate), freeStop(s))),
       );
       // A new country outweighs any separation; separation is capped so two
       // new-country candidates rank by countries, then rank order (ties keep
@@ -808,6 +862,33 @@ export function diverseSlate(
     slate.push(chosen);
   }
   return slate;
+}
+
+/**
+ * Two slate chains sharing this many stops of their own (pinned endpoints
+ * aside) are near-duplicates: the same corridor, shifted or reversed.
+ */
+const MAX_SHARED_STOPS = 2;
+
+/** Idents present in every chain of the pool (the pinned endpoints, if any). */
+function commonStops(chains: readonly CandidateChain[]): Set<string> {
+  const [first, ...rest] = chains;
+  if (!first || rest.length === 0) return new Set();
+  return new Set(
+    first.airports
+      .map((a) => a.ident)
+      .filter((id) => rest.every((c) => c.airports.some((a) => a.ident === id))),
+  );
+}
+
+/** Stops two chains share, not counting the pool-wide common ones. */
+function sharedOwnStops(
+  a: CandidateChain,
+  b: CandidateChain,
+  common: ReadonlySet<string>,
+): number {
+  const bIds = new Set(b.airports.map((x) => x.ident));
+  return a.airports.filter((x) => !common.has(x.ident) && bIds.has(x.ident)).length;
 }
 
 /**
