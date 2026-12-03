@@ -45,6 +45,13 @@ const DEFAULTS: CandidatePairOptions = {
 
 export type { RelaxationStep } from "../types.js";
 
+/**
+ * Chains per departure airport before further seeds from it are deferred
+ * (see buildChains). 3 of a 30-chain pool → at least ten origins when the
+ * search has them.
+ */
+const MAX_CHAINS_PER_ORIGIN = 3;
+
 export interface CandidatePairResult {
   pairs: CandidatePair[];
   /** What was relaxed to reach this result, in the order applied. */
@@ -343,17 +350,41 @@ function buildChains(
   // Tours accept best-effort chains ("around six legs") — but never when the
   // arrival is pinned, where a short chain wouldn't end on the named field.
   const minLegs = c.tour && !finalStop ? TOUR_MIN_LEGS : legCount;
-  const chains: CandidateChain[] = [];
-  for (const seed of seeds) {
-    const chain = extendChain(seed, c, index, {
+  const extend = (seed: CandidatePair): CandidateChain | null =>
+    extendChain(seed, c, index, {
       legCount,
       minLegs,
       recent,
       ...(opts.seed !== undefined ? { seed: opts.seed } : {}),
       ...(finalStop ? { finalStop } : {}),
     });
-    if (chain) chains.push(chain);
+
+  // Soft per-origin cap: seeds arrive ranked, and one dense origin (an Alpine
+  // field with dozens of mountain neighbours, all scoring vibe 2) used to fill
+  // the whole pool on its own. Past the cap a seed is deferred, not dropped —
+  // deferred seeds are extended only if the pool would otherwise come up
+  // short, so the pool never shrinks. A pinned departure (or the mirrored
+  // pinned arrival) is every chain's origin, so the cap doesn't apply.
+  const cap = c.originIdent ? Infinity : MAX_CHAINS_PER_ORIGIN;
+  const perOrigin = new Map<string, number>();
+  const deferred: CandidatePair[] = [];
+  const chains: CandidateChain[] = [];
+  for (const seed of seeds) {
     if (chains.length >= opts.limit) break;
+    const n = perOrigin.get(seed.origin.ident) ?? 0;
+    if (n >= cap) {
+      deferred.push(seed);
+      continue;
+    }
+    const chain = extend(seed);
+    if (!chain) continue;
+    chains.push(chain);
+    perOrigin.set(seed.origin.ident, n + 1);
+  }
+  for (const seed of deferred) {
+    if (chains.length >= opts.limit) break;
+    const chain = extend(seed);
+    if (chain) chains.push(chain);
   }
 
   // Soft rank: fewer recently-shown airports first (anti-repeat, counted across

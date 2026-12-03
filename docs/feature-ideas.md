@@ -414,6 +414,21 @@ Eval: Europe small-prop notable pool 9.6 → 30, slate departures 5.4 → 11.4
 (about half the slate backfilled; every strict match still leads). Briefs
 with ≥ 12 strict matches are untouched.
 
+### 26. Per-origin cap on the chain pool ✅ *(shipped December 2026)*
+
+#24's denser mountain tagging exposed a pool-building flaw: `buildChains`
+extends seeds in rank order and stops at the pool limit, so one origin with
+dozens of good neighbours (an Alpine field, every hop scoring vibe 2) filled
+all 30 slots and `diverseSlate` had nothing to diversify. Now past
+`MAX_CHAINS_PER_ORIGIN` (3) a seed is *deferred* — extended only if the pool
+would otherwise come up short, so the pool never shrinks. Pinned departures
+(and the mirrored pinned arrival) are exempt: every chain shares that origin.
+
+Eval (slate departures): Europe turboprop mountain 4.6 → 11.2, South America
+small-prop mountain 6.0 → 12.0, Europe mountain tour 5.8 → 11.8 — the #24
+regression recovered and then some (pre-#24 those were 12.0 / 12.0 / 7.4).
+Pool size, vibe hits and band fit unchanged.
+
 ## Small bug ✅ *(fixed July 2026)*
 
 `regenerating`/`retrying` were hardcoded to `false` in `apps/web/src/App.tsx`,

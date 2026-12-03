@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildAirportIndex } from "../data/airportIndex.js";
+import { resolveBrief } from "./resolveBrief.js";
 import {
   TOUR_LEG_COUNT,
   TOUR_MIN_LEGS,
@@ -809,6 +810,40 @@ describe("diverseSlate", () => {
     expect(diverseSlate(pool, 11)).toHaveLength(11);
     expect(diverseSlate([...strict.slice(0, 3), looseOutlier, ...strict.slice(3)], 10).at(-1)!
       .airports[0]!.ident).not.toBe("ZZ0");
+  });
+});
+
+describe("candidateChains per-origin cap", () => {
+  // A hub with five neighbours at exactly the band centre (best fit, so its
+  // seeds rank first), 72° apart so the neighbours can't pair with each other;
+  // plus a far-off line whose 100 NM hops fit slightly worse.
+  const band = resolveBrief(brief({})).distanceBand!;
+  const centreNm = (band.minNm + band.maxNm) / 2;
+  const [proto] = line("XX", "europe", 1);
+  const hub = { ...proto!, ident: "AAHB", lat: 0, lon: 0 };
+  const ring = [0, 72, 144, 216, 288].map((deg, i) => ({
+    ...proto!,
+    ident: `AAN${i}`,
+    lat: (centreNm / 60) * Math.cos((deg * Math.PI) / 180),
+    lon: (centreNm / 60) * Math.sin((deg * Math.PI) / 180),
+  }));
+  const index = buildAirportIndex([hub, ...ring, ...line("ZZ", "europe", 3)]);
+  const origins = (chains: CandidateChain[]) => chains.map((c) => c.airports[0]!.ident);
+
+  it("defers a dense origin's extra seeds in favour of other origins", () => {
+    const { chains } = candidateChains(brief({}), index, { limit: 4 });
+    expect(origins(chains).filter((o) => o === "AAHB")).toHaveLength(3);
+    expect(origins(chains).some((o) => o.startsWith("ZZ"))).toBe(true);
+  });
+
+  it("still uses deferred seeds rather than shrink the pool", () => {
+    const { chains } = candidateChains(brief({}), index, { limit: 30 });
+    expect(chains).toHaveLength(7); // 5 hub hops + 2 line hops — nothing lost
+  });
+
+  it("doesn't cap a pinned departure", () => {
+    const { chains } = candidateChains(brief({ origin: "AAHB" }), index, { limit: 30 });
+    expect(chains).toHaveLength(5);
   });
 });
 
