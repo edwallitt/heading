@@ -5,6 +5,7 @@ import {
   type Airport,
   type Brief,
   type CandidatePair,
+  type DistanceBand,
   type RelaxationStep,
 } from "../types.js";
 import { estBlockMin } from "./blockTime.js";
@@ -51,6 +52,79 @@ export type { RelaxationStep } from "../types.js";
  * search has them.
  */
 const MAX_CHAINS_PER_ORIGIN = 3;
+
+/**
+ * Weights of the soft-rank score (#5 of the Dec 2026 review). Higher score
+ * ranks first, after the strict tiers (anti-repeat; tour fullness; hop
+ * geometry), which stay lexicographic because they're promises, not tastes.
+ *
+ *  - vibe: per vibe-matching endpoint beyond the gate (the gate already makes
+ *    every destination match, so this mostly rewards a matching origin).
+ *  - interest: per point of airport interest (0–1 each, see airportInterest).
+ *  - fit: per unit of band-fit error, normalised so 0 = band centre and
+ *    1 = band edge.
+ *
+ * Previously vibe strictly outranked fit, so a 1-point-better vibe match won
+ * even on the band edge. Calibrated with `eval-ranking` (see feature-ideas #29).
+ */
+const SCORE_WEIGHTS = { vibe: 0.5, interest: 0.25, fit: 1 } as const;
+
+/**
+ * How interesting an airport is to fly to, 0–1, from data the bake already
+ * carries: curated notable fields score 1; otherwise surrounding terrain
+ * (up to 0.5 at 8,000 ft of relief) plus a little for coast and islands.
+ * Deliberately mild — it nudges, it doesn't override the brief.
+ */
+export function airportInterest(a: Airport): number {
+  if (a.vibe_tags.includes("notable")) return 1;
+  let s = Math.min(a.relief_ft / 8000, 0.5);
+  if (a.vibe_tags.includes("coastal")) s += 0.15;
+  if (a.vibe_tags.includes("oceanic")) s += 0.15;
+  return Math.min(s, 1);
+}
+
+/** Band-fit error normalised to the band: 0 at the centre, 1 at an edge. */
+function fitError(distanceNm: number, band: DistanceBand): number {
+  return bandFit(distanceNm, band) / ((band.maxNm - band.minNm) / 2);
+}
+
+/**
+ * Soft-rank score for one hop or pair: vibe + interest of the given stops −
+ * fit error. Pass the stops whose interest should count (both ends of a seed
+ * pair; only the destination of an extension hop, whose origin is fixed).
+ */
+function legScore(
+  vibe: number,
+  stops: readonly Airport[],
+  distanceNm: number,
+  band: DistanceBand,
+): number {
+  const interest = stops.reduce((s, a) => s + airportInterest(a), 0);
+  return (
+    SCORE_WEIGHTS.vibe * vibe +
+    SCORE_WEIGHTS.interest * interest -
+    SCORE_WEIGHTS.fit * fitError(distanceNm, band)
+  );
+}
+
+/**
+ * Whole-chain score on the same scale as a single pair's {@link legScore}:
+ * vibe per leg, interest as twice the mean stop interest (a pair's two ends),
+ * and fit of the total distance against `legs × centre`, per leg.
+ */
+function chainScore(chain: CandidateChain, band: DistanceBand): number {
+  const n = chain.legs.length;
+  const interest =
+    (2 * chain.airports.reduce((s, a) => s + airportInterest(a), 0)) / chain.airports.length;
+  const fit =
+    quantiseNm(Math.abs(chain.totalDistanceNm - n * bandCentre(band))) /
+    (n * ((band.maxNm - band.minNm) / 2));
+  return (
+    (SCORE_WEIGHTS.vibe * chain.vibeScore) / n +
+    SCORE_WEIGHTS.interest * interest -
+    SCORE_WEIGHTS.fit * fit
+  );
+}
 
 /**
  * Above this share of the origin pool carrying the vibe, vibe-aware origin
@@ -396,18 +470,15 @@ function buildChains(
 
   // Soft rank: fewer recently-shown airports first (anti-repeat, counted across
   // the whole chain — origins repeat hardest on single-leg regenerates), then
-  // fuller chains first (only tours vary in length), then vibe match desc, then
-  // total distance nearest the chain's own band-centre target (per-leg fit,
-  // scaled by its length — not merely "shortest"), seeded jitter, idents.
-  // Empty recency list and no seed → fully deterministic order.
-  // Quantised like bandFit, so equal-length chains of equal-fit legs stay tied.
+  // fuller chains first (only tours vary in length), then the weighted score
+  // (per-leg vibe + mean stop interest − fit of the total distance against the
+  // chain's own band-centre target, normalised per leg so chains of any length
+  // compare), seeded jitter, idents. Empty recency list and no seed → fully
+  // deterministic order. Fit is quantised like bandFit, so equal-length chains
+  // of equal-fit legs stay tied.
   const band = c.distanceBand;
-  const targetFit = (chain: CandidateChain): number =>
-    band
-      ? quantiseNm(
-          Math.abs(chain.totalDistanceNm - chain.legs.length * bandCentre(band)),
-        )
-      : chain.totalDistanceNm;
+  const score = new Map<CandidateChain, number>();
+  for (const chain of chains) score.set(chain, band ? chainScore(chain, band) : 0);
   const recencyPenalty = (chain: CandidateChain): number =>
     chain.airports.reduce((n, a) => n + (recent.has(a.ident) ? 1 : 0), 0);
   const chainJitter = (chain: CandidateChain): number =>
@@ -416,8 +487,7 @@ function buildChains(
     (a, b) =>
       recencyPenalty(a) - recencyPenalty(b) ||
       b.legs.length - a.legs.length ||
-      b.vibeScore - a.vibeScore ||
-      targetFit(a) - targetFit(b) ||
+      score.get(b)! - score.get(a)! ||
       chainJitter(a) - chainJitter(b) ||
       a.airports[0]!.ident.localeCompare(b.airports[0]!.ident) ||
       last(a.airports).ident.localeCompare(last(b.airports).ident),
@@ -589,16 +659,20 @@ function rankedDestinations(
     return penalty;
   };
 
-  // Fresh next hops first (anti-repeat), then journey-shaped ones, then vibe,
-  // then best band fit, seeded jitter, ident. Every optional signal degrades to
-  // 0, so a bare context reproduces the legacy order exactly.
+  // Fresh next hops first (anti-repeat), then journey-shaped ones, then the
+  // weighted score (vibe + destination interest − band-fit error; the origin
+  // is fixed, so only the destination's interest counts), seeded jitter,
+  // ident. Every optional signal degrades to 0.
+  const score = new Map<Airport, number>();
+  for (const d of out) {
+    score.set(d.destination, legScore(d.vibeScore, [d.destination], d.distanceNm, band));
+  }
   out.sort(
     (a, b) =>
       Number(ctx.recent.has(a.destination.ident)) -
         Number(ctx.recent.has(b.destination.ident)) ||
       geometryPenalty(a.destination) - geometryPenalty(b.destination) ||
-      b.vibeScore - a.vibeScore ||
-      bandFit(a.distanceNm, band) - bandFit(b.distanceNm, band) ||
+      score.get(b.destination)! - score.get(a.destination)! ||
       jitter(ctx.seed, a.destination.ident) - jitter(ctx.seed, b.destination.ident) ||
       a.destination.ident.localeCompare(b.destination.ident),
   );
@@ -867,20 +941,24 @@ function runPipeline(
     }
   }
 
-  // Soft rank: fewer recently-shown endpoints first (anti-repeat), then vibe
-  // match desc, then best band fit (nearest the band CENTRE — honouring the
-  // time dial, not just "shortest in band"), then seeded jitter for variety,
-  // then ident for determinism. Recency leads so fresh seeds get built into
-  // chains; with an empty list and no seed the order is fully deterministic.
+  // Soft rank: fewer recently-shown endpoints first (anti-repeat), then the
+  // weighted score (vibe + interest of both ends − band-fit error, which
+  // measures from the band CENTRE — honouring the time dial, not just
+  // "shortest in band"), then seeded jitter for variety, then ident for
+  // determinism. Recency leads so fresh seeds get built into chains; with an
+  // empty list and no seed the order is fully deterministic.
   const recencyPenalty = (p: CandidatePair): number =>
     (recent.has(p.origin.ident) ? 1 : 0) + (recent.has(p.destination.ident) ? 1 : 0);
   const pairJitter = (p: CandidatePair): number =>
     jitter(opts.seed, `${p.origin.ident}|${p.destination.ident}`);
+  const score = new Map<CandidatePair, number>();
+  for (const p of pairs) {
+    score.set(p, legScore(p.vibeScore, [p.origin, p.destination], p.distanceNm, band));
+  }
   pairs.sort(
     (a, b) =>
       recencyPenalty(a) - recencyPenalty(b) ||
-      b.vibeScore - a.vibeScore ||
-      bandFit(a.distanceNm, band) - bandFit(b.distanceNm, band) ||
+      score.get(b)! - score.get(a)! ||
       pairJitter(a) - pairJitter(b) ||
       a.origin.ident.localeCompare(b.origin.ident) ||
       a.destination.ident.localeCompare(b.destination.ident),

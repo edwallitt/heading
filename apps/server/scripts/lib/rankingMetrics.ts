@@ -32,6 +32,8 @@ export interface RunMetrics {
   bandFit: number | null;
   /** Share of slate chains backfilled from a looser rung than the pool's. */
   backfilled: number;
+  /** The slate's top chain (the algorithmic fallback), as a route key; "" if empty. */
+  topRoute: string;
   relaxed: RelaxationStep[];
 }
 
@@ -76,6 +78,7 @@ export function runMetrics(input: {
       slate.length === 0
         ? 0
         : share(slate, (c) => (c.relaxed?.length ?? 0) > relaxed.length),
+    topRoute: slate[0]?.airports.map((a) => a.ident).join(">") ?? "",
     relaxed: [...relaxed],
   };
 }
@@ -93,6 +96,11 @@ export interface BriefSummary {
   meanBandFit: number | null;
   /** Optional so baselines saved before backfill existed still load. */
   meanBackfilled?: number;
+  /**
+   * Distinct top chains across the seeds — "does Generate again change the
+   * fallback pick?" Equal to `runs` is full variety. Optional for old baselines.
+   */
+  distinctTops?: number;
   /** How many runs relaxed each step, e.g. { dropped_vibe: 2 }. */
   relaxedCounts: Partial<Record<RelaxationStep, number>>;
 }
@@ -114,6 +122,7 @@ export function summarise(label: string, runs: readonly RunMetrics[]): BriefSumm
     meanNotable: mean(runs.map((r) => r.notable)),
     meanBandFit: meanOrNull(runs.map((r) => r.bandFit)),
     meanBackfilled: mean(runs.map((r) => r.backfilled)),
+    distinctTops: distinct(runs.map((r) => r.topRoute).filter((t) => t !== "")),
     relaxedCounts,
   };
 }

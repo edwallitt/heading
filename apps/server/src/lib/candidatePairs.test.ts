@@ -10,6 +10,7 @@ import {
   type VibeTag,
 } from "../types.js";
 import {
+  airportInterest,
   candidateChains,
   candidatePairs,
   diverseSlate,
@@ -810,6 +811,56 @@ describe("diverseSlate", () => {
     expect(diverseSlate(pool, 11)).toHaveLength(11);
     expect(diverseSlate([...strict.slice(0, 3), looseOutlier, ...strict.slice(3)], 10).at(-1)!
       .airports[0]!.ident).not.toBe("ZZ0");
+  });
+});
+
+describe("airportInterest", () => {
+  const [base] = line("XX", "europe", 1);
+  it("scores notable fields highest, then terrain, coast and islands", () => {
+    expect(airportInterest({ ...base!, vibe_tags: ["notable"] })).toBe(1);
+    expect(airportInterest({ ...base!, relief_ft: 8000, vibe_tags: ["coastal"] })).toBeCloseTo(0.65);
+    expect(airportInterest({ ...base!, relief_ft: 2000 })).toBeCloseTo(0.25);
+    expect(airportInterest(base!)).toBe(0); // flat, inland, unremarkable
+  });
+});
+
+describe("weighted soft-rank score", () => {
+  const band = resolveBrief(brief({})).distanceBand!;
+  const centreNm = (band.minNm + band.maxNm) / 2;
+  const [proto] = line("XX", "europe", 1);
+  /** A field `nm` due north of (lat, 0). */
+  const at = (ident: string, lat: number, nm = 0, vibe_tags: VibeTag[] = []): Airport => ({
+    ...proto!,
+    ident,
+    lat: lat + nm / 60,
+    lon: 0,
+    vibe_tags,
+  });
+
+  it("lets a dead-centre time fit beat a one-point-better vibe match on the band edge", () => {
+    // AAxx: untagged origin, mountain destination, perfect fit (score 0.5).
+    // BBxx: both ends mountain (+0.5) but on the band's far edge (−≈1).
+    // The old lexicographic sort ranked BB first on vibe alone.
+    const index = buildAirportIndex([
+      at("AAO1", 50),
+      at("AAD1", 50, centreNm, ["mountain"]),
+      at("BBO2", 30, 0, ["mountain"]),
+      at("BBD2", 30, band.maxNm - 0.5, ["mountain"]),
+    ]);
+    const { pairs } = candidatePairs(brief({ vibe: "mountain" }), index, { threshold: 1 });
+    expect(pairs[0]!.origin.ident).toBe("AAO1");
+  });
+
+  it("breaks an equal fit in favour of the more interesting destination", () => {
+    const index = buildAirportIndex([
+      at("AAO1", 50),
+      at("AAD1", 50, centreNm),
+      at("BBO2", 30),
+      at("BBD2", 30, centreNm, ["notable"]),
+    ]);
+    const { pairs } = candidatePairs(brief({}), index, { threshold: 1 });
+    // Interest counts both ends of a pair, so direction doesn't matter.
+    expect([pairs[0]!.origin.ident, pairs[0]!.destination.ident]).toContain("BBD2");
   });
 });
 

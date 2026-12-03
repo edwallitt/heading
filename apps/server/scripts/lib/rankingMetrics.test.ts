@@ -104,6 +104,8 @@ describe("summarise", () => {
     expect(s.minPool).toBe(10);
     expect(s.meanVibeHit).toBe(1);
     expect(s.relaxedCounts).toEqual({ dropped_vibe: 2, widened_region: 1 });
+    expect(s.distinctTops).toBe(0); // both empty slates
+    expect(summarise("y", [{ ...base, topRoute: "A>B" }, { ...base, topRoute: "A>B" }, { ...base, topRoute: "C>D" }]).distinctTops).toBe(2);
   });
 });
 

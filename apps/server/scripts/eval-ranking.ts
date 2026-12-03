@@ -18,6 +18,7 @@
  *   notbl%  slate chains touching a curated notable field
  *   fit     leg distance from band centre, as a fraction of half-width (0 best)
  *   bkfl%   slate chains backfilled from a looser relaxation rung
+ *   tops    distinct top-ranked chains (the fallback pick) across seeds
  *   relaxed how many seeds relaxed each step (the pool's primary rung)
  */
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
@@ -153,8 +154,8 @@ function row(cells: string[], widths: number[]): string {
   return cells.map((c, i) => (i === 0 ? c.padEnd(widths[i]!) : c.padStart(widths[i]!))).join("  ");
 }
 
-const HEAD = ["brief", "pool", "orig", "ctry", "vibe%", "notbl%", "fit", "bkfl%", "relaxed"];
-const WIDTHS = [48, 9, 5, 5, 6, 7, 5, 6, 0];
+const HEAD = ["brief", "pool", "orig", "ctry", "vibe%", "notbl%", "fit", "bkfl%", "tops", "relaxed"];
+const WIDTHS = [48, 9, 5, 5, 6, 7, 5, 6, 5, 0];
 
 function printTable(summaries: BriefSummary[]): void {
   console.log(row(HEAD, WIDTHS));
@@ -170,6 +171,7 @@ function printTable(summaries: BriefSummary[]): void {
           pct(s.meanNotable),
           num(s.meanBandFit, 2),
           pct(s.meanBackfilled ?? null),
+          `${s.distinctTops ?? "—"}/${s.runs}`,
           " " + relaxedText(s),
         ],
         WIDTHS,
@@ -196,8 +198,8 @@ function printComparison(current: BriefSummary[], baseline: BriefSummary[]): voi
     return `${d > 0 ? "+" : ""}${d.toFixed(dp)}`;
   };
   console.log("\nΔ vs baseline (current − baseline):");
-  const W = [48, 6, 8, 5, 6, 7, 6, 6];
-  console.log(row(["brief", "pool", "minpool", "orig", "vibe%", "notbl%", "fit", "bkfl%"], W));
+  const W = [48, 6, 8, 5, 6, 7, 6, 6, 5];
+  console.log(row(["brief", "pool", "minpool", "orig", "vibe%", "notbl%", "fit", "bkfl%", "tops"], W));
   for (const s of current) {
     const b = byLabel.get(s.label);
     if (!b) {
@@ -215,6 +217,7 @@ function printComparison(current: BriefSummary[], baseline: BriefSummary[]): voi
           delta(s.meanNotable, b.meanNotable, 100, 0),
           delta(s.meanBandFit, b.meanBandFit, 1, 2),
           delta(s.meanBackfilled ?? 0, b.meanBackfilled ?? 0, 100, 0),
+          delta(s.distinctTops ?? null, b.distinctTops ?? null, 1, 0),
         ],
         W,
       ),

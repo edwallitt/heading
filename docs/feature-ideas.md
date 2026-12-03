@@ -452,6 +452,50 @@ vibes already hit 100% under uniform sampling; coastal gives back its small
 band-fit gain. The eval grid now includes worldwide hub/coastal/mountain
 briefs to keep this path measured.
 
+### 28. Richer stop facts in the prompt ✅ *(shipped December 2026)*
+
+The model saw each stop as ident, name, country and runway — nothing to tell
+a Dolomites valley strip from a plains airfield. `formatStop` in
+`ai/buildPrompt.ts` now adds airport size, field elevation, and the terrain
+rising within 10 NM (`relief_ft`, from #24, when ≥ 1,000 ft):
+`LIDB Belluno … (IT, small, elev 1240 ft, terrain +6572 ft, rwy 2664 ft)`.
+The system prompt explains the fields and forbids inventing others. A
+12-chain prompt stays ~3 KB.
+
+### 29. Weighted soft-rank score + airport interest ✅ *(shipped December 2026)*
+
+Two of the review's items, built together because the second plugs into the
+first.
+
+**Weighted score (#5).** All three ranking sites (seed pairs, extension
+hops, whole chains) sorted lexicographically: vibe strictly before band fit,
+so a trip one vibe point better won even on the band's edge. Now they share
+one score — `0.5 × vibe + 0.25 × interest − 1.0 × fit error`, fit normalised
+to 0 at the band centre and 1 at its edge (`SCORE_WEIGHTS`, `legScore`,
+`chainScore` in `lib/candidatePairs.ts`). The *promises* stay strict tiers
+above it: anti-repeat, tour fullness, hop geometry. Chains score per leg so
+lengths compare; fit stays 0.1 NM-quantised so float noise can't order equal
+legs.
+
+**Interest (#4).** With vibe "any" (the default) the old ranking had no
+taste at all — airliner briefs essentially never surfaced a notable field.
+`airportInterest` (0–1) uses baked data only: notable = 1; otherwise terrain
+relief (up to 0.5 at 8,000 ft) + 0.15 coastal + 0.15 island.
+
+**Calibration.** Interest weight 0.5 vs 0.25: at 0.5 the slate's notable
+share rose further (airliner Europe "any" 0 → 38%) but band fit cost tripled
+and top-pick variety dipped; 0.25 keeps most of the gain for little cost.
+Shipped 0.25. Eval vs pre-score: notable share overall 21% → 29%; airliner
+Europe "any" 0 → 22%, Europe regional-jet hub 3 → 28%; mean fit 0.12 → 0.12;
+slate departures 11.1 → 11.0. Worldwide long-haul hub rose to ~65% notable —
+checked: spread across ~8 different fields (Paro, Gran Canaria, Nairobi,
+Walvis Bay…), not one field repeated; long-haul pools simply have little
+else to tell trips apart.
+
+Known, pre-existing: pinned-departure briefs show 1/5 distinct top picks
+across seeds (one origin, best fit wins every time) — the slate still
+diversifies, so it only affects the no-model fallback.
+
 ## Small bug ✅ *(fixed July 2026)*
 
 `regenerating`/`retrying` were hardcoded to `false` in `apps/web/src/App.tsx`,
