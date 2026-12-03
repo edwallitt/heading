@@ -443,8 +443,14 @@ exactly as before.
 
 Eval: Europe small-prop notable vibe hits 32% → 100%, backfill 50% → 0%;
 North America turboprop notable slate departures 8.6 → 12.0; band fit
-improved across most vibe briefs (more qualifying pairs to rank). Harness
-runtime unchanged (~1.4 s).
+improved across most vibe briefs (more qualifying pairs to rank).
+
+**Dense vibes skip it** (`DENSE_VIBE_SHARE` = 25% of the origin pool tagged):
+the search is O(tagged × region), and a worldwide long-haul hub brief (hub ≈
+73% of the jet pool) took ~850 ms per pool build → 28 ms with the skip. Dense
+vibes already hit 100% under uniform sampling; coastal gives back its small
+band-fit gain. The eval grid now includes worldwide hub/coastal/mountain
+briefs to keep this path measured.
 
 ## Small bug ✅ *(fixed July 2026)*
 
