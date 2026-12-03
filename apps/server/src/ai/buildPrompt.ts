@@ -2,7 +2,7 @@ import type { AircraftProfile } from "../data/aircraft.js";
 import { NOTABLE_HOOKS } from "../data/notable.js";
 import { chainIdents, type CandidateChain } from "../lib/candidatePairs.js";
 import { describeWeather } from "../weather/metar.js";
-import type { AirportWeather, Brief, RelaxationStep, Rules } from "../types.js";
+import type { Airport, AirportWeather, Brief, RelaxationStep, Rules } from "../types.js";
 
 export interface BuildPromptInput {
   brief: Brief;
@@ -32,7 +32,7 @@ export interface BuildPromptInput {
 const SYSTEM = `You are a flight dispatcher for a Microsoft Flight Simulator pilot.
 
 You are given a numbered list of REAL, pre-validated trips. Each trip is one or more legs; a multi-leg trip is an open chain (A→B→C) where you land at every stop. The list is deliberately diverse — different countries and corners of the search area — so there is a real choice to make. Your job:
-1. Pick the ONE trip that best fits the brief, BY ITS INDEX. You must not invent airports — only choose from the list. Within the brief, prefer CHARACTER over convenience: a storied or dramatic field, a striking setting, a route that makes a story beat an interchangeable pair that merely fits the numbers. Use what you know about the listed places.
+1. Pick the ONE trip that best fits the brief, BY ITS INDEX. You must not invent airports — only choose from the list. Within the brief, prefer CHARACTER over convenience: a storied or dramatic field, a striking setting, a route that makes a story beat an interchangeable pair that merely fits the numbers. Use what you know about the listed places. Each stop lists its country, size (large/medium/small airport), field elevation, the terrain rising above it within 10 NM when there is any ("terrain +7000 ft" = peaks 7,000 ft above the runway — a valley or mountain field), and runway length; weigh these as character and you may cite them, never inventing others.
 2. Write a short, evocative overview of the whole trip (80 words max). For a multi-leg trip, give a sense of the journey across its stops.
 3. Write a one-line reason it fits the brief.
 4. For a VFR trip you MAY suggest scenic waypoints — for any leg, including each leg of a multi-leg trip. Prefer navaid identifiers from the trip's "navaids:" list (each is pre-checked to sit near that trip's route); a decimal "lat,lon" string close to a leg's course also works. Give up to 4 per leg (12 total), as ONE flat list in fly order — each waypoint is matched to the leg it sits along automatically, and anything too far off course is dropped. Omit waypoints for IFR.
@@ -71,6 +71,34 @@ const VIBE_GLOSS: Record<string, string> = {
     "long overwater sectors — island and archipelago operations where the route crosses open sea",
 };
 
+/** Below this, surrounding terrain isn't worth the tokens to mention. */
+const TERRAIN_MENTION_FT = 1000;
+
+const SIZE_LABEL: Record<string, string> = {
+  large_airport: "large",
+  medium_airport: "medium",
+  small_airport: "small",
+};
+
+/**
+ * One stop as the model sees it: ident, name, then the facts that tell a
+ * valley strip from a plains airport — country, size, field elevation,
+ * terrain rising within 10 NM (when it does), runway length.
+ */
+export function formatStop(a: Airport, aircraft: AircraftProfile): string {
+  // For jet categories quote the paved length (what the filter used);
+  // otherwise the longest runway of any surface.
+  const rwyFt = aircraft.paved_rwy_only ? a.longest_paved_rwy_ft : a.longest_rwy_ft;
+  const facts = [
+    a.iso_country,
+    SIZE_LABEL[a.type] ?? a.type,
+    `elev ${a.elev_ft} ft`,
+    ...(a.relief_ft >= TERRAIN_MENTION_FT ? [`terrain +${a.relief_ft} ft`] : []),
+    `rwy ${rwyFt} ft`,
+  ];
+  return `${a.ident} ${a.name} (${facts.join(", ")})`;
+}
+
 /**
  * One prompt line for one candidate chain — this is exactly what the model
  * sees per trip: the route with per-stop runway lengths, per-leg distances,
@@ -90,16 +118,7 @@ function formatChainLine(
   },
 ): string {
   const extra = (chain.relaxed ?? []).filter((s) => !ctx.poolRelaxed.includes(s));
-  const route = chain.airports
-    .map((a) => {
-      // For jet categories quote the paved length (what the filter used);
-      // otherwise the longest runway of any surface.
-      const rwyFt = ctx.aircraft.paved_rwy_only
-        ? a.longest_paved_rwy_ft
-        : a.longest_rwy_ft;
-      return `${a.ident} ${a.name} (${a.iso_country}, rwy ${rwyFt} ft)`;
-    })
-    .join(" → ");
+  const route = chain.airports.map((a) => formatStop(a, ctx.aircraft)).join(" → ");
   const perLeg = chain.legs.map((l) => `${Math.round(l.distanceNm)}`).join("+");
   const tags =
     [...new Set(chain.airports.flatMap((a) => a.vibe_tags))].join(",") || "—";
